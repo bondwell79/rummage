@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#fff7f0" />
   <title>rummage — Compraventa P2P</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="styles.css?v=20261127-15" />
 </head>
 <body>
@@ -29,6 +32,7 @@
     </nav>
 
     <div class="userbox">
+      <button type="button" id="installAppButton" class="ghost install-app" hidden>Instalar app</button>
       <span id="connectionStatus" class="connection-status" role="status" aria-live="polite">Estado: Perfil incompleto · ↑0 KB/s ↓0 KB/s</span>
       <span id="userIdLabel" title="Tu ID de peer"></span>
     </div>
@@ -238,5 +242,6 @@
   <script src="store.js?v=20261129-04"></script>
   <script src="replication.js?v=20261129-04"></script>
   <script src="app.js?v=20261129-07"></script>
+  <script src="pwa.js?v=20261129-01"></script>
 </body>
 </html>

@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "rummage — Compraventa P2P",
+  "short_name": "rummage",
+  "description": "Compra y vende trastos e incluso ficheros digitales sin comisiones ni anuncios.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff7f0",
+  "theme_color": "#fff7f0",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

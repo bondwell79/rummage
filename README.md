@@ -11,6 +11,7 @@
 - Ofertas, seguimiento de compraventas, valoraciones y chat asociado a una compraventa cerrada.
 - Descubrimiento automático y retransmisión de mensajes mediante un servidor relay.
 - Sincronización de anuncios, ofertas, mensajes y valoraciones entre peers.
+- Instalación como aplicación web progresiva (PWA) en navegadores compatibles.
 
 ## Arquitectura
 
@@ -45,6 +46,8 @@ Cada anuncio puede tener un PDF o ZIP de hasta 10 MiB. El archivo queda en Index
 ## Ejecución
 
 Sirve el directorio raíz como archivos estáticos con cualquier servidor web. No hay dependencias de frontend ni comando de build. Para conectar navegadores en equipos distintos, la aplicación necesita acceso a un servidor relay alcanzable por ambos. El cliente toma la URL del primer servidor de `Store.getSignalingServers()` en `store.js`.
+
+La aplicación incluye un manifiesto y un service worker para poder instalarse desde navegadores compatibles. Para habilitar la instalación debe servirse por HTTPS (o desde `localhost` durante el desarrollo); el navegador mostrará su opción de instalación y, cuando la admita, el botón «Instalar app». El service worker conserva en caché la interfaz para abrirla sin conexión, pero el relay y la sincronización requieren conexión a Internet.
 
 Para ejecutar el servidor Python en desarrollo:
 

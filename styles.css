@@ -51,6 +51,7 @@ body {
 }
 .userbox { display: flex; align-items: center; justify-content: flex-end; gap: 14px; order: 3; font-size: 13px; color: var(--muted); }
 .connection-status { font-size: 12px; white-space: nowrap; }
+.install-app { white-space: nowrap; }
 .connection-status[data-state="connected"] { color: var(--ok); }
 .connection-status[data-state="connecting"] { color: var(--accent); }
 .connection-status[data-state="error"] { color: #b94735; }
