@@ -36,9 +36,12 @@ body {
   backdrop-filter: blur(6px);
   z-index: 20;
 }
-.brand { display: flex; align-items: center; gap: 8px; }
+.brand { display: flex; align-items: center; gap: 8px; order: 2; margin-left: auto; }
 .brand .logo { font-size: 26px; }
 .brand h1 { margin: 0; font-size: 22px; letter-spacing: 0.5px; }
+.brand-copy { min-width: 0; }
+.brand-title { display: flex; align-items: center; gap: 8px; }
+.brand-tagline { max-width: 390px; margin: 2px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; text-align: right; }
 .badge {
   background: var(--accent-2);
   color: #fff;
@@ -46,14 +49,14 @@ body {
   padding: 3px 8px;
   border-radius: 20px;
 }
-.userbox { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-left: auto; font-size: 13px; color: var(--muted); }
+.userbox { display: flex; align-items: center; justify-content: flex-end; gap: 14px; order: 3; font-size: 13px; color: var(--muted); }
 .connection-status { font-size: 12px; white-space: nowrap; }
 .connection-status[data-state="connected"] { color: var(--ok); }
 .connection-status[data-state="connecting"] { color: var(--accent); }
 .connection-status[data-state="error"] { color: #b94735; }
 
 /* Tabs */
-.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; order: 1; }
 .tab {
   background: transparent;
   border: 1px solid var(--border);
@@ -222,6 +225,8 @@ button.primary:hover { filter: brightness(1.08); }
 .toast.hidden { display: none; }
 
 @media (max-width: 560px) {
+  .brand { margin-left: 0; }
+  .brand-tagline { max-width: 100%; text-align: left; }
   .userbox { width: 100%; gap: 8px; font-size: 11px; }
   .connection-status { flex: 1; min-width: 0; white-space: normal; }
   #userIdLabel { white-space: nowrap; }
