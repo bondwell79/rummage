@@ -13,12 +13,12 @@
 
 ## Arquitectura
 
-La aplicación es HTML, CSS y JavaScript sin framework ni paso de compilación. `index.html` carga la interfaz y los módulos `relay.js`, `store.js` y `app.js`.
+La aplicación es HTML, CSS y JavaScript sin framework ni paso de compilación. `index.html` carga la interfaz y los módulos `relay.js`, `store.js`, `replication.js` y `app.js`.
 
 - `app.js` implementa la interfaz y las acciones de compraventa.
 - `store.js` persiste anuncios, valoraciones, ofertas y mensajes en **IndexedDB**. El perfil, el identificador local del peer y la configuración del servidor se guardan en **localStorage**.
-- `relay.js` implementa el cliente del relay HTTP. No crea conexiones directas entre navegadores.
-- `signaling-server/server.py` descubre peers y retransmite mensajes mediante colas temporales en memoria. El contenido pasa por el servidor y no tiene cifrado de extremo a extremo.
+- `relay.js` implementa el transporte HTTP por relay; `replication.js` calcula versiones de snapshots, los vuelve a publicar cada 10 minutos y usa la fusión por ID/revisión de `store.js` para deduplicar el catálogo.
+- `signaling-server/server.py` descubre peers y retransmite temporalmente mensajes por colas en RAM, con reintento por lease y confirmación del cliente. No persiste datos ni usa una base de datos; el contenido pasa por el servidor y no tiene cifrado de extremo a extremo.
 
 ## Comunicación mediante relay
 
@@ -28,15 +28,15 @@ Cada perfil de navegador crea un identificador aleatorio y un secreto aleatorio,
 
 ### 2. Cola de mensajes
 
-Los datos de aplicación se envían al relay (`POST /api/messages`), donde se agregan a una cola por destinatario. Cada cliente consulta y vacía su cola (`GET /api/peer/:id/messages`); los mensajes para peers desconectados pueden quedar en memoria hasta 15 minutos. Las cargas grandes se dividen en fragmentos y se envían en lotes. El servidor no usa WebRTC, STUN, TURN ni conexiones entrantes a los dispositivos.
+Los datos de aplicación se envían al relay (`POST /api/messages`) y se encolan temporalmente en RAM por destinatario. Cada cliente consulta su cola (`GET /api/peer/:id/messages`) y confirma los mensajes procesados (`POST /api/peer/:id/ack`). Los mensajes sin confirmar se reintentan tras 60 segundos y las colas caducan tras 15 minutos; un reinicio del servidor las borra. Las copias duraderas viven en IndexedDB de los peers y vuelven a sincronizarse cuando se conectan. El servidor no usa WebRTC, STUN, TURN ni conexiones entrantes a los dispositivos.
 
 El servidor es parte del transporte de todos los mensajes, incluidos snapshots, imágenes, tratos, valoraciones y chat. TLS protege el trayecto cliente-servidor si se configura HTTPS, pero el servidor puede leer y alterar el contenido; no hay cifrado de extremo a extremo.
 
 ### 3. Sincronización y persistencia
 
-Al descubrir un peer, el cliente envía un saludo por el relay y después una instantánea dirigida. Las modificaciones posteriores difunden snapshots a los peers activos. El receptor fusiona los registros en IndexedDB y devuelve cambios cuando corresponde; anuncios y tratos se comparan por revisión y fecha de actualización, y valoraciones y mensajes se incorporan por identificador único.
+Al descubrir un peer y cada 10 minutos, `replication.js` publica una instantánea dirigida. También publica tras cambios locales, omitiendo versiones que ya envió recientemente. El receptor fusiona los registros en IndexedDB; productos se deduplican por ID y se resuelven por revisión/fecha de actualización, mientras que valoraciones y mensajes se deduplican por su ID.
 
-Las instantáneas grandes se dividen en fragmentos de 16 KiB, se agrupan en lotes y están limitadas a 64 MiB por transferencia. Los tratos y mensajes de chat se filtran por el ID declarado del peer y su participación; ese ID no está vinculado a una identidad verificada. El catálogo y las valoraciones se difunden a los peers activos. Si un navegador no está conectado, conserva sus datos localmente y puede recibir mensajes puestos en cola al volver mientras no hayan caducado.
+Las fotos seleccionadas se reescalan y convierten a WebP en el navegador: anuncios hasta 1280 px/768 KiB y avatares hasta 384 px/192 KiB (archivo de entrada máximo 5 MiB). Las instantáneas se dividen en fragmentos de 16 KiB, se agrupan en lotes y están limitadas a 64 MiB por transferencia. Los tratos y mensajes de chat se filtran por el ID declarado del peer y su participación; ese ID no está vinculado a una identidad verificada. El catálogo y las valoraciones se difunden a los peers activos. Al volver un peer, la sincronización entre las réplicas recupera sus datos; los mensajes ya encolados solo viven en RAM y caducan en 15 minutos.
 
 ## Ejecución
 
@@ -48,13 +48,13 @@ Para ejecutar el servidor Python en desarrollo:
 python signaling-server/server.py
 ```
 
-El servidor escucha en `0.0.0.0:8787` por defecto y admite cambiar el puerto mediante `PORT`. El proceso limita por defecto a 1.000 peers activos, 16 peticiones concurrentes, 20.000 mensajes globales y 256 MiB estimados para las colas. Esos límites ayudan a contener memoria, pero no convierten el servidor en apto para producción: es un proceso HTTP en memoria, no persiste colas y no comparte estado entre instancias. No debe exponerse directamente a Internet.
+El servidor escucha en `0.0.0.0:8787` por defecto y no crea archivos de datos. El proceso impone un límite del SO de 512 MiB: Job Object en Windows y límite de espacio virtual en Linux. Limita además a 8 peticiones concurrentes, 1.000 peers activos, 20.000 mensajes pendientes y 256 MiB estimados para las colas temporales. Las colas se pierden al reiniciar; las réplicas de usuario son la fuente duradera. No debe exponerse directamente a Internet.
 
 ## Seguridad y preparación para producción
 
 **Estado: no listo para producción.** Esta es una revisión estática del código, no una auditoría independiente ni una garantía de seguridad. No hay suite automatizada de pruebas ni análisis de dependencias configurados.
 
-- El relay recibe el contenido en texto claro después de terminar TLS, lo conserva temporalmente en memoria y puede inspeccionarlo o alterarlo. No hay cifrado de extremo a extremo.
+- El relay recibe el contenido en texto claro después de terminar TLS y lo mantiene temporalmente en RAM hasta su confirmación o caducidad; puede inspeccionarlo o alterarlo. No guarda copias en disco ni ofrece cifrado de extremo a extremo.
 - El servidor no implementa autenticación de cuentas, autorización de contenido ni límites de frecuencia. El secreto local protege las rutas de un peer, pero no verifica una identidad humana. `Access-Control-Allow-Origin: *` permite llamadas desde cualquier origen y **CORS no es un control de acceso**.
 - Un cliente puede enviar datos falsos o provocar consumo de memoria, ancho de banda, CPU y almacenamiento local. Los límites actuales por cola/globales no sustituyen cuotas ni rate limiting por IP o usuario. El descubrimiento y la difusión por polling producen tráfico creciente con el número de peers.
 - Alias, fotos, anuncios, ofertas y valoraciones no son verificados. No uses el sistema para pagos ni transacciones de valor como si tuviera protección de una plataforma de confianza.
@@ -62,8 +62,8 @@ El servidor escucha en `0.0.0.0:8787` por defecto y admite cambiar el puerto med
 
 Antes de una salida real, como mínimo:
 
-- Configura el endpoint con HTTPS y sirve también la web exclusivamente por HTTPS.
-- Sustituye las colas en memoria por un almacén compartido con cuotas y rate limiting por IP/peer, límites globales de memoria y ancho de banda, validación estricta de esquemas y métricas/alertas sin registrar mensajes privados.
+- Configura el endpoint con HTTPS y sirve también la web exclusivamente por HTTPS. El límite de memoria POSIX es de espacio de direcciones; en Linux de producción aplica también `MemoryMax=512M` con systemd/cgroup para limitar RSS y memoria del contenedor.
+- Para varias instancias, añade un relay compartido con cuotas y rate limiting por IP/peer, límites de ancho de banda, validación estricta y métricas/alertas sin registrar mensajes privados. Mantén el catálogo en las réplicas de usuario.
 - Define un modelo de identidad y autorización criptográficamente verificable; no confíes en el `peerId` anunciado por un cliente para decidir quién puede leer o modificar datos.
 - Restringe CORS a los orígenes publicados cuando sea posible, añade cabeceras de seguridad y despliega detrás de infraestructura mantenida con TLS, firewall y protección contra abuso.
 - Añade pruebas automatizadas de protocolo, validación de mensajes, sincronización/privacidad, retención de colas y regresión XSS; ejecuta análisis de dependencias y una auditoría independiente.
@@ -72,6 +72,6 @@ Antes de una salida real, como mínimo:
 ## Límites del modelo
 
 - Los datos permanentes se almacenan en los navegadores, no en una base de datos central. La disponibilidad depende de peers que tengan los datos y se conecten para compartirlos.
-- La presencia y las colas del relay se guardan en memoria y caducan tras 15 minutos. Las colas son volátiles y se pierden al reiniciar el proceso.
+- Presencia y mensajes pendientes del relay solo viven en memoria y caducan tras 15 minutos; un reinicio los elimina. Los datos duraderos son las copias locales replicadas entre peers.
 - Todo el tráfico de sincronización pasa por el relay; el coste de ancho de banda y memoria crece con el número de peers y el tamaño de los datos replicados.
 - La aplicación no implementa cuentas o autenticación centralizadas. El identificador local distingue peers, pero no constituye por sí mismo una verificación de identidad.

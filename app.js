@@ -682,7 +682,7 @@
     if (!file) return;
     profileImageSavePromise = (async () => {
       try {
-        const dataUrl = await readFileAsDataURL(file);
+        const dataUrl = await readFileAsDataURL(file, { maxDimension: 384, maxBytes: 192 * 1024 });
         const profile = await Store.saveProfile({ avatar: dataUrl });
         await Store.updateProductsByAuthor(P2P.localId, {
           authorName: profile.name,
@@ -762,9 +762,9 @@
     let image = existing?.image || '';
     const file = form.querySelector('[name=image]').files[0];
     if (file) {
-      try { image = await readFileAsDataURL(file); }
+      try { image = await readFileAsDataURL(file, { maxDimension: 1280, maxBytes: 768 * 1024 }); }
       catch {
-        toast('Usa PNG, JPEG, GIF, WebP o AVIF de hasta 5 MB.', true);
+        toast('Usa una imagen compatible de hasta 5 MB que pueda optimizarse.', true);
         return;
       }
     }
@@ -918,17 +918,45 @@
     if (typeof value !== 'string' || value.length > 7_000_000) return '';
     return /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value) ? value : '';
   }
-  function readFileAsDataURL(file) {
+  async function readFileAsDataURL(file, { maxDimension, maxBytes }) {
     const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
     if (!allowedTypes.has(file.type) || file.size > 5 * 1024 * 1024) {
-      return Promise.reject(new Error('formato o tamaño de imagen no válido'));
+      throw new Error('formato o tamaño de imagen no válido');
     }
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+    const bitmap = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      const baseWidth = Math.max(1, Math.round(bitmap.width * scale));
+      const baseHeight = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d', { alpha: true });
+      if (!context) throw new Error('canvas no disponible');
+
+      for (const dimensionScale of [1, 0.85, 0.7, 0.55, 0.42]) {
+        canvas.width = Math.max(1, Math.round(baseWidth * dimensionScale));
+        canvas.height = Math.max(1, Math.round(baseHeight * dimensionScale));
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+
+        for (const quality of [0.82, 0.7, 0.58, 0.46]) {
+          const blob = await new Promise((resolve, reject) => {
+            canvas.toBlob(result => result ? resolve(result) : reject(new Error('falló la compresión')),
+              'image/webp', quality);
+          });
+          if (blob.size <= maxBytes) {
+            return await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+          }
+        }
+      }
+      throw new Error('la imagen optimizada excede el límite');
+    } finally {
+      bitmap.close();
+    }
   }
 
   /* ---- Arranque ---- */

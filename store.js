@@ -215,9 +215,7 @@ const Store = (() => {
   // Envía snapshots a los peers descubiertos a través del servidor relay.
   async function broadcast() {
     try {
-      await Promise.all(P2P.connectedPeerIds().map(async peerId => {
-        await P2P.sendToPeer(peerId, { type: 'sync', data: await snapshot(peerId) });
-      }));
+      await Replication.publishAll();
     } catch (error) {
       console.warn('[Store] No se pudo difundir el snapshot:', error);
     }

@@ -62,11 +62,19 @@ const P2P = (() => {
     if (!relay || !peerId || peerId === localId) return false;
     const body = JSON.stringify(message);
     if (body.length > MAX_TRANSFER_SIZE) throw new Error('mensaje superior al límite de 64 MB');
+    const transferId = message.replicationId || randomId();
 
-    async function sendBatch(messages) {
+    async function sendBatch(messages, startIndex = 0, chunked = false) {
       await request('/api/messages', {
         method: 'POST',
-        body: { from: localId, to: peerId, messages },
+        body: {
+          from: localId,
+          to: peerId,
+          messages: messages.map((part, index) => ({
+            id: chunked ? `${transferId}:${startIndex + index}` : transferId,
+            message: part,
+          })),
+        },
       });
       transferTotals.sent += messages.reduce((size, part) => size + payloadByteLength(part), 0);
     }
@@ -76,7 +84,6 @@ const P2P = (() => {
       return true;
     }
 
-    const transferId = randomId();
     const total = Math.ceil(body.length / CHUNK_SIZE);
     for (let index = 0; index < total; index += BATCH_SIZE) {
       const messages = [];
@@ -86,7 +93,7 @@ const P2P = (() => {
           data: body.slice(offset * CHUNK_SIZE, (offset + 1) * CHUNK_SIZE),
         });
       }
-      await sendBatch(messages);
+      await sendBatch(messages, index, true);
     }
     return true;
   }
@@ -95,46 +102,50 @@ const P2P = (() => {
     await Promise.all(Array.from(knownPeers, peerId => sendToPeer(peerId, message)));
   }
 
-  async function processMessage({ from, message }) {
-    if (!from || from === localId || !message || typeof message !== 'object') return;
+  async function processMessage({ from, message, id }) {
+    const acknowledgements = from && id ? [{ from, id }] : [];
+    if (!from || from === localId || !message || typeof message !== 'object') return acknowledgements;
     transferTotals.received += payloadByteLength(message);
 
     if (message.type === 'sync-chunk') {
       if (!Number.isInteger(message.index) || !Number.isInteger(message.total) ||
           message.index < 0 || message.index >= message.total || message.total > 8192 ||
-          typeof message.transferId !== 'string' || typeof message.data !== 'string') return;
+          typeof message.transferId !== 'string' || typeof message.data !== 'string') return acknowledgements;
       const key = `${from}:${message.transferId}`;
       let transfer = incomingTransfers.get(key);
       if (!transfer) {
-        transfer = { parts: new Array(message.total), received: 0, length: 0, timer: null };
+        transfer = { parts: new Array(message.total), received: 0, length: 0, timer: null, acknowledgements: new Map() };
         transfer.timer = setTimeout(() => incomingTransfers.delete(key), 120000);
         incomingTransfers.set(key, transfer);
       }
-      if (transfer.parts.length !== message.total || transfer.parts[message.index] !== undefined) return;
+      if (id) transfer.acknowledgements.set(id, { from, id });
+      if (transfer.parts.length !== message.total || transfer.parts[message.index] !== undefined) return [];
       transfer.parts[message.index] = message.data;
       transfer.received++;
       transfer.length += message.data.length;
       if (transfer.length > MAX_TRANSFER_SIZE) {
         clearTimeout(transfer.timer);
         incomingTransfers.delete(key);
-        return;
+        return Array.from(transfer.acknowledgements.values());
       }
-      if (transfer.received !== transfer.parts.length) return;
+      if (transfer.received !== transfer.parts.length) return [];
       clearTimeout(transfer.timer);
       incomingTransfers.delete(key);
+      acknowledgements.splice(0, acknowledgements.length, ...transfer.acknowledgements.values());
       try { message = JSON.parse(transfer.parts.join('')); }
-      catch { return; }
+      catch { return acknowledgements; }
     }
 
     if (message.type === 'hello') {
-      await sendToPeer(from, { type: 'sync', data: await Store.snapshot(from) });
+      await Replication.peerConnected(from);
     } else if (message.type === 'deal-message' && message.message) {
       await Store.merge({ messages: [message.message] }, from);
     } else if (message.type === 'sync' && message.data && typeof message.data === 'object') {
       if (await Store.merge(message.data, from)) {
-        await sendToPeer(from, { type: 'sync', data: await Store.snapshot(from) });
+        await Replication.peerConnected(from);
       }
     }
+    return acknowledgements;
   }
 
   async function poll() {
@@ -146,7 +157,7 @@ const P2P = (() => {
       for (const peerId of current) {
         if (!knownPeers.has(peerId)) {
           knownPeers.add(peerId);
-          await sendToPeer(peerId, { type: 'hello' });
+          await Replication.peerConnected(peerId);
         }
       }
       for (const peerId of knownPeers) {
@@ -154,9 +165,17 @@ const P2P = (() => {
       }
 
       const result = await request(`/api/peer/${localId}/messages`);
+      const acknowledgements = [];
       for (const item of result.messages || []) {
-        try { await processMessage(item); }
+        try {
+          acknowledgements.push(...await processMessage(item));
+        }
         catch (error) { console.warn('[Relay] No se pudo procesar un mensaje:', error.message); }
+      }
+      for (let index = 0; index < acknowledgements.length; index += 100) {
+        await request(`/api/peer/${localId}/ack`, {
+          method: 'POST', body: { messages: acknowledgements.slice(index, index + 100) },
+        });
       }
 
       if (Date.now() - relay.lastHeartbeat > 30_000) {
@@ -196,6 +215,7 @@ const P2P = (() => {
     if (relay) return relay;
     const registeredUrl = await registerPeer(serverUrl);
     relay = { serverUrl: registeredUrl, token: localToken, lastHeartbeat: Date.now() };
+    Replication.start();
     poll();
     return relay;
   }
@@ -204,6 +224,7 @@ const P2P = (() => {
     if (!relay) return;
     const current = relay;
     relay = null;
+    Replication.stop();
     knownPeers.clear();
     fetch(new URL(`/api/peer/${localId}`, current.serverUrl), {
       method: 'DELETE', headers: { 'X-Peer-Token': current.token },
