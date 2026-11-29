@@ -7,7 +7,7 @@
   <title>rummage — Compraventa P2P</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=20261127-15" />
+  <link rel="stylesheet" href="styles.css?v=20261129-16" />
 </head>
 <body>
   <header class="topbar">
@@ -22,19 +22,21 @@
       </div>
     </div>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="marketplace">🛍️ Catálogo</button>
-      <button class="tab" data-tab="publish">➕ Publicar</button>
-      <button class="tab" data-tab="my-products">Mis anuncios</button>
-      <button class="tab" data-tab="deals">🤝 Tratos <span id="dealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
-      <button class="tab" data-tab="closed-deals">Compraventas cerradas <span id="closedDealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
-      <button class="tab" data-tab="profile">👤 Perfil</button>
-    </nav>
+    <div class="topbar-controls">
+      <nav class="tabs">
+        <button class="tab active" data-tab="marketplace">🛍️ Catálogo</button>
+        <button class="tab" data-tab="publish">➕ Publicar</button>
+        <button class="tab" data-tab="my-products">Mis anuncios</button>
+        <button class="tab" data-tab="deals">🤝 Tratos <span id="dealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
+        <button class="tab" data-tab="closed-deals">Compraventas cerradas <span id="closedDealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
+        <button class="tab" data-tab="profile">👤 Perfil</button>
+      </nav>
 
-    <div class="userbox">
-      <button type="button" id="installAppButton" class="ghost install-app" hidden>Instalar app</button>
-      <span id="connectionStatus" class="connection-status" role="status" aria-live="polite">Estado: Perfil incompleto · ↑0 KB/s ↓0 KB/s</span>
-      <span id="userIdLabel" title="Tu ID de peer"></span>
+      <div class="userbox">
+        <button type="button" id="installAppButton" class="ghost install-app" hidden>Instalar app</button>
+        <span id="connectionStatus" class="connection-status" role="status" aria-live="polite">Estado: Perfil incompleto · ↑0 KB/s ↓0 KB/s</span>
+        <span id="userIdLabel" title="Tu ID de peer"></span>
+      </div>
     </div>
   </header>
 
