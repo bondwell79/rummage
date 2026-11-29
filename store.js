@@ -211,8 +211,8 @@ const Store = (() => {
     return clean;
   }
 
-  /* ---- Diffusión de datos entre peers ---- */
-  // Envía el snapshot actual por todos los DataChannel abiertos (P2P directo).
+  /* ---- Difusión de datos entre peers ---- */
+  // Envía snapshots a los peers descubiertos a través del servidor relay.
   async function broadcast() {
     try {
       await Promise.all(P2P.connectedPeerIds().map(async peerId => {

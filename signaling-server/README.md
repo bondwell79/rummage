@@ -1,6 +1,6 @@
-# Servidor de señalización rummage
+# Servidor relay rummage
 
-La implementación disponible está en `server.py` y requiere Python 3.10 o posterior, sin dependencias externas. Facilita el descubrimiento temporal de peers y el intercambio de SDP/candidatos ICE para iniciar WebRTC; no recibe el tráfico del DataChannel.
+`server.py` implementa el descubrimiento de peers y la retransmisión de mensajes por HTTP. Requiere Python 3.10 o posterior y no tiene dependencias externas. El cliente no establece conexiones directas con otros peers: publica mensajes en una cola por destinatario y consulta su propia cola.
 
 ## Ejecución local
 
@@ -10,24 +10,24 @@ Desde la raíz del proyecto:
 python signaling-server/server.py
 ```
 
-Escucha por defecto en `0.0.0.0:8787`. Se puede cambiar el puerto con la variable de entorno `PORT`. El proceso guarda presencia y sesiones únicamente en memoria; su caducidad predeterminada es de 15 minutos.
+Escucha por defecto en `0.0.0.0:8787`. Se puede cambiar el puerto con la variable de entorno `PORT`. Presencia y colas se guardan en memoria, son volátiles y caducan tras 15 minutos. Los clientes consultan cada 2 segundos.
 
 ## API
 
 | Método y ruta | Descripción |
 |---|---|
-| `POST /api/peer` | Registrar presencia y crear una sesión de señalización |
+| `POST /api/peer` | Registrar presencia usando `peerId` y secreto aleatorio local |
 | `GET /api/peers?exclude=:peerId` | Consultar peers presentes |
-| `DELETE /api/peer/:peerId` | Retirar presencia |
-| `POST /api/session` | Crear una sesión |
-| `GET /api/session/:code` | Consultar oferta/respuesta |
-| `POST /api/session/:code` | Publicar oferta/respuesta |
-| `GET /api/session/:code/candidates?from=:role` | Consultar candidatos ICE |
-| `POST /api/session/:code/candidates` | Publicar candidatos ICE |
-| `GET /health` | Estado básico y cantidad de peers |
+| `POST /api/peer/:peerId/heartbeat` | Renovar presencia (requiere `X-Peer-Token`) |
+| `GET /api/peer/:peerId/messages` | Leer y retirar hasta 100 mensajes o 1 MiB de la cola (requiere `X-Peer-Token`) |
+| `POST /api/messages` | Encolar hasta 4 mensajes para un destinatario (requiere `X-Peer-Token`) |
+| `DELETE /api/peer/:peerId` | Retirar presencia (requiere `X-Peer-Token`) |
+| `GET /health` | Estado básico, peers y cantidad de mensajes en cola |
 
-## Seguridad
+Los mensajes individuales tienen un límite de 128 KiB y 20.000 nodos JSON. Cada cola admite hasta 10.000 mensajes o 192 MiB contabilizados como memoria Python estimada, lo que ocurra primero; el límite agregado es de 20.000 mensajes y 256 MiB estimados. El cuerpo de solicitud se limita a 512 KiB, hay un máximo de 1.000 peers activos y 16 solicitudes concurrentes, con timeout de socket de 10 segundos. La estimación de objetos limita la cola, pero no constituye una medición exacta del RSS del proceso.
 
-Este servidor mínimo **no está preparado para exponerse directamente a Internet ni para producción**. No ofrece autenticación/autorización, límites de frecuencia o cuotas de recursos, validación completa de esquemas, ni límites de tamaño de solicitudes y candidatos. La API de presencia es pública; CORS abierto no proporciona control de acceso y las sesiones no verifican la identidad de los peers. Los IDs de peer y los códigos de sesión que aparecen en la API no son credenciales de una identidad autenticada.
+## Seguridad y operación
 
-Para un entorno de pruebas, colócalo detrás de un proxy inverso mantenido, configura HTTPS y límites de conexión/tamaño, monitoriza recursos y restringe el acceso de red. Antes de producción se requiere rediseñar y probar controles de identidad, autorización, validación y antiabuso. El cliente actual incluye una URL predeterminada HTTP en `store.js`; no uses ese endpoint con datos reales.
+Este servidor **no está preparado para exponerse directamente a Internet ni para producción**. Los límites reducen el crecimiento local, pero no implementa cuentas, autenticación de identidad, autorización de contenido ni rate limiting por IP. El secreto aleatorio se crea y conserva en el cliente y protege las operaciones del peer registrado, pero no verifica la identidad humana; CORS abierto tampoco es control de acceso. La aplicación y el servidor intercambian contenido en texto claro salvo que el despliegue esté detrás de HTTPS, y el relay puede leer todo el contenido retransmitido. No hay cifrado de extremo a extremo. La presencia y las colas son volátiles, pertenecen a un solo proceso y no se comparten entre instancias.
+
+Para pruebas, colócalo detrás de un proxy inverso mantenido, configura HTTPS y límites de conexión/tamaño, monitoriza memoria y ancho de banda, y restringe el acceso de red. Antes de producción se requiere diseñar y probar controles de identidad, autorización, cuotas, validación y antiabuso.

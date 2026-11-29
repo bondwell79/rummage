@@ -791,7 +791,7 @@
       toast('Anuncio actualizado.');
     } else {
       await Store.addProduct(productData);
-      toast('Anuncio publicado y difundido a los peers conectados.');
+      toast('Anuncio publicado y enviado a los peers conectados.');
     }
 
     resetProductEditor();
@@ -844,7 +844,7 @@
     if (!hasCompleteProfile(profile)) label = 'Perfil incompleto';
     else if (connectionError) { label = 'Error de conexión'; state = 'error'; }
     else if (status.openChannels) {
-      label = `Conectado (${status.openChannels})`;
+      label = `Relay activo (${status.openChannels} peers)`;
       state = 'connected';
     } else if (discovery.active) {
       label = discovery.count ? `Conectando (${discovery.count} detectados)` : 'Buscando peers';

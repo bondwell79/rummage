@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="logo">⚡</span>
       <h1>rummage</h1>
-      <span class="badge" id="p2pBadge">P2P directo</span>
+       <span class="badge" id="p2pBadge">Relay del servidor</span>
     </div>
 
     <nav class="tabs">
@@ -101,7 +101,7 @@
     <!-- COMPRAVENTAS CERRADAS -->
     <section id="tab-closed-deals" class="panel">
       <h2>Compraventas cerradas</h2>
-      <p class="hint">Selecciona una compraventa para abrir el chat directo con la otra persona.</p>
+          <p class="hint">Selecciona una compraventa para abrir el chat con la otra persona.</p>
       <div id="closedDealsList" class="list"></div>
     </section>
 
@@ -188,9 +188,9 @@
           <ol>
             <li>No necesitas cuenta ni correo: la aplicación crea un identificador aleatorio y no verifica tu identidad. Tu alias, foto y ciudad sí se comparten con los peers.</li>
             <li>Tu perfil se guarda en este dispositivo. Los anuncios, ofertas y mensajes también se conservan aquí y pueden sincronizarse con los peers; no se almacenan en una base de datos central.</li>
-            <li>La comunicación de la aplicación es P2P: cuando conectas, los datos se intercambian directamente entre navegadores, no a través de un servidor de contenido.</li>
-            <li>Un servidor de señalización ayuda a encontrar peers y negociar la conexión; mantiene temporalmente información de presencia y conexión en memoria, pero no guarda tus anuncios ni tu perfil.</li>
-            <li>Es un sistema seudónimo, no anonimato absoluto: los peers conectados pueden ver lo que compartes y la conexión puede revelarles tu dirección IP. Puedes borrar los datos locales desde el almacenamiento del navegador.</li>
+            <li>La aplicación envía los datos compartidos al servidor relay, que los retransmite a otros peers. El servidor puede leer los anuncios, perfiles, ofertas, valoraciones y mensajes que transporta.</li>
+            <li>El servidor mantiene presencia y mensajes pendientes temporalmente en memoria. No hay cifrado de extremo a extremo ni autenticación de usuarios.</li>
+            <li>Es un sistema seudónimo y el servidor conoce la dirección IP de conexión. Puedes borrar los datos locales desde el almacenamiento del navegador.</li>
           </ol>
         </aside>
         <div class="rating-summary">
@@ -225,8 +225,8 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="webrtc.js?v=20261127-11"></script>
-  <script src="store.js?v=20261127-11"></script>
-  <script src="app.js?v=20261127-22"></script>
+  <script src="relay.js?v=20261129-03"></script>
+  <script src="store.js?v=20261129-01"></script>
+  <script src="app.js?v=20261129-01"></script>
 </body>
 </html>

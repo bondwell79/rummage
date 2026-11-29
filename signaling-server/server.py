@@ -1,18 +1,10 @@
-"""
-rummage — Servidor de señalización P2P (polling HTTP)
-==========================================================================
-Este es el "servidor público" que sustituye al intercambio manual de códigos.
-No transporta datos: solo hace de encuentro temporal para el handshake WebRTC
-(oferta/respuesta y candidatos ICE). Los datos siguen fluyendo directo entre
-peers vía WebRTC DataChannel.
-
-Despliegue: `python3 server.py` -> http://0.0.0.0:8787
-"""
+"""HTTP relay for rummage peers. Messages are queued in memory per recipient."""
 
 import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,47 +12,109 @@ from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", 8787))
 HOST = "0.0.0.0"
-TTL_SEC = 15 * 60  # 15 minutos
+TTL_SEC = 15 * 60
+MAX_BODY_BYTES = 512 * 1024
+MAX_QUEUE_BYTES = 192 * 1024 * 1024
+MAX_TOTAL_QUEUE_BYTES = 256 * 1024 * 1024
+MAX_ACTIVE_PEERS = 1_000
+MAX_QUEUE_MESSAGES = 10_000
+MAX_TOTAL_QUEUE_MESSAGES = 20_000
+MAX_POLL_MESSAGES = 100
+MAX_POLL_BYTES = 1 * 1024 * 1024
+MAX_BATCH_MESSAGES = 4
+MAX_CONCURRENT_REQUESTS = 16
+REQUEST_TIMEOUT_SEC = 10
+MESSAGE_OVERHEAD_BYTES = 1_024
+MAX_MESSAGE_NODES = 20_000
+PEER_ID_RE = re.compile(r"^[a-f0-9]{24}$", re.IGNORECASE)
+TOKEN_RE = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 
-# Almacenes en memoria y bloqueo para seguridad entre hilos
-sessions = {}        # code -> {"offer": ..., "answer": ..., "candidates": [], "lastSeen": float}
-peers_presence = {}  # peerId -> {"sessionId": str, "lastSeen": float}
+peers = {}  # peerId -> {token, lastSeen}
+queues = {}  # peerId -> [{from, message, queuedAt}]
+queue_bytes = {}  # peerId -> estimated retained object bytes
+queued_bytes_total = 0
+queued_message_count = 0
 lock = threading.Lock()
 
 
+def estimate_message_memory(message):
+    """Approximate retained Python object size and reject pathological trees."""
+    stack = [message]
+    total = 0
+    nodes = 0
+    while stack:
+        value = stack.pop()
+        nodes += 1
+        if nodes > MAX_MESSAGE_NODES:
+            return None
+        total += sys.getsizeof(value)
+        if isinstance(value, dict):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            stack.extend(value)
+    return total + MESSAGE_OVERHEAD_BYTES
+
+
 def clean_expired():
-    """Elimina sesiones y peers inactivos cada 60 segundos."""
+    global queued_bytes_total
+    global queued_message_count
     while True:
         time.sleep(60)
         now = time.time()
         with lock:
-            expired_sessions = [c for c, s in sessions.items() if now - s["lastSeen"] > TTL_SEC]
-            for c in expired_sessions:
-                del sessions[c]
-
-            expired_peers = [pid for pid, p in peers_presence.items() if now - p["lastSeen"] > TTL_SEC]
-            for pid in expired_peers:
-                del peers_presence[pid]
-
-
-def short_code() -> str:
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    return "".join(secrets.choice(alphabet) for _ in range(5))
-
-
-def short_peer_id() -> str:
-    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    return "".join(secrets.choice(alphabet) for _ in range(6))
+            for peer_id, peer in list(peers.items()):
+                if now - peer["lastSeen"] > TTL_SEC:
+                    del peers[peer_id]
+            for peer_id, queue in list(queues.items()):
+                queue[:] = [item for item in queue if now - item["queuedAt"] <= TTL_SEC]
+                queue_bytes[peer_id] = sum(item["accountedSize"] for item in queue)
+                if not queue:
+                    queues.pop(peer_id, None)
+                    queue_bytes.pop(peer_id, None)
+            queued_bytes_total = sum(queue_bytes.values())
+            queued_message_count = sum(len(queue) for queue in queues.values())
 
 
-class SignalingHandler(BaseHTTPRequestHandler):
-    def _send(self, status_code: int, payload: dict | list):
-        body = json.dumps(payload).encode("utf-8")
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+    def __init__(self, server_address, handler_class):
+        self.request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+        super().__init__(server_address, handler_class)
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        request.settimeout(REQUEST_TIMEOUT_SEC)
+        return request, client_address
+
+    def process_request(self, request, client_address):
+        if not self.request_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.request_slots.release()
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_slots.release()
+
+
+class RelayHandler(BaseHTTPRequestHandler):
+    def _send(self, status_code, payload):
+        body = b"" if status_code == 204 else json.dumps(payload, separators=(",", ":")).encode("utf-8")
         self.send_response(status_code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Peer-Token")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -68,15 +122,22 @@ class SignalingHandler(BaseHTTPRequestHandler):
         except (ConnectionResetError, BrokenPipeError):
             pass
 
-    def _read_json(self) -> dict:
-        content_length = int(self.headers.get("Content-Length", 0))
-        if content_length == 0:
-            return {}
-        raw = self.rfile.read(content_length)
+    def _read_json(self):
         try:
-            return json.loads(raw.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return {}
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return None
+        if length < 0 or length > MAX_BODY_BYTES:
+            self.close_connection = True
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            return None
+
+    def _authorized(self, peer_id):
+        peer = peers.get(peer_id)
+        return peer and secrets.compare_digest(peer["token"], self.headers.get("X-Peer-Token", ""))
 
     def log_message(self, format, *args):
         pass
@@ -87,151 +148,160 @@ class SignalingHandler(BaseHTTPRequestHandler):
         except (ConnectionResetError, BrokenPipeError):
             pass
 
-    # ---- CORS Preflight ----
     def do_OPTIONS(self):
         self._send(204, {})
 
-    # ---- GET ----
     def do_GET(self):
+        global queued_bytes_total
+        global queued_message_count
         parsed = urlparse(self.path)
-        path = parsed.path
-        query = parse_qs(parsed.query)
-
-        # GET /api/peers
-        if path == "/api/peers":
-            excluded = query.get("exclude", [None])[0]
+        if parsed.path == "/health":
             with lock:
-                peers_list = [
-                    {"peerId": pid, "sessionId": p["sessionId"]}
-                    for pid, p in peers_presence.items()
-                    if pid != excluded
-                ]
-            return self._send(200, peers_list)
+                stats = {
+                    "status": "ok",
+                    "peers": len(peers),
+                    "queuedMessages": queued_message_count,
+                    "accountedQueueBytes": queued_bytes_total,
+                }
+            return self._send(200, stats)
 
-        # GET /api/session/:code
-        m_session = re.match(r"^/api/session/([A-Z0-9]+)$", path, re.IGNORECASE)
-        if m_session:
-            code = m_session.group(1).upper()
+        if parsed.path == "/api/peers":
+            excluded = parse_qs(parsed.query).get("exclude", [None])[0]
             with lock:
-                s = sessions.get(code)
-                if not s:
-                    return self._send(404, {"error": "sesión no encontrada"})
-                s["lastSeen"] = time.time()
-                return self._send(200, {"code": code, "offer": s["offer"], "answer": s["answer"], "candidates": s.get("candidates", [])})
+                result = [{"peerId": peer_id} for peer_id in peers if peer_id != excluded]
+            return self._send(200, result)
 
-        # GET /api/session/:code/candidates
-        m_cand = re.match(r"^/api/session/([A-Z0-9]+)/candidates$", path, re.IGNORECASE)
-        if m_cand and self.command == "GET":
-            code = m_cand.group(1).upper()
-            sender = query.get("from", [None])[0]
+        match = re.fullmatch(r"/api/peer/([a-fA-F0-9]{24})/messages", parsed.path)
+        if match:
+            peer_id = match.group(1).lower()
             with lock:
-                s = sessions.get(code)
-                if not s:
-                    return self._send(404, {"error": "sesión no encontrada"})
-                s["lastSeen"] = time.time()
-                candidates = [item["candidate"] for item in s.get("candidates", []) if item.get("from") == sender]
-                return self._send(200, {"candidates": candidates})
-
-        # GET /health
-        if path == "/health":
-            with lock:
-                count = len(peers_presence)
-            return self._send(200, {"status": "ok", "peers": count})
+                if not self._authorized(peer_id):
+                    return self._send(403, {"error": "peer no autorizado"})
+                peer = peers[peer_id]
+                peer["lastSeen"] = time.time()
+                queue = queues.get(peer_id, [])
+                batch = []
+                response_bytes = 0
+                for item in queue[:MAX_POLL_MESSAGES]:
+                    if batch and response_bytes + item["size"] > MAX_POLL_BYTES:
+                        break
+                    batch.append(item)
+                    response_bytes += item["size"]
+                remaining = queue[len(batch):]
+                if remaining:
+                    queues[peer_id] = remaining
+                else:
+                    queues.pop(peer_id, None)
+                removed_bytes = sum(item["accountedSize"] for item in batch)
+                remaining_bytes = max(0, queue_bytes.get(peer_id, 0) - removed_bytes)
+                if remaining:
+                    queue_bytes[peer_id] = remaining_bytes
+                else:
+                    queue_bytes.pop(peer_id, None)
+                queued_bytes_total -= removed_bytes
+                queued_message_count -= len(batch)
+                result = {"messages": [{"from": item["from"], "message": item["message"]} for item in batch]}
+            return self._send(200, result)
 
         return self._send(404, {"error": "ruta no encontrada"})
 
-    # ---- POST ----
     def do_POST(self):
+        global queued_bytes_total
+        global queued_message_count
         path = urlparse(self.path).path
+        body = self._read_json()
+        if body is None or not isinstance(body, dict):
+            return self._send(400, {"error": "JSON no válido o solicitud demasiado grande"})
 
-        # POST /api/peer
         if path == "/api/peer":
-            self._read_json()  # Consumir cuerpo si existe
-            peer_id = short_peer_id()
-            session_id = short_code()
+            peer_id = body.get("peerId", "")
+            token = body.get("token", "")
+            if (not isinstance(peer_id, str) or not PEER_ID_RE.fullmatch(peer_id) or
+                    not isinstance(token, str) or not TOKEN_RE.fullmatch(token)):
+                return self._send(400, {"error": "peerId o token no válido"})
+            peer_id = peer_id.lower()
             with lock:
-                peers_presence[peer_id] = {"sessionId": session_id, "lastSeen": time.time()}
-                sessions[session_id] = {"offer": None, "answer": None, "candidates": [], "lastSeen": time.time()}
-            return self._send(201, {"peerId": peer_id, "sessionId": session_id})
+                current = peers.get(peer_id)
+                if current and not secrets.compare_digest(current["token"], token.lower()):
+                    return self._send(403, {"error": "peerId ya registrado con otras credenciales"})
+                if not current and len(peers) >= MAX_ACTIVE_PEERS:
+                    return self._send(503, {"error": "límite de peers activos alcanzado"})
+                token = token.lower()
+                peers[peer_id] = {"token": token, "lastSeen": time.time()}
+            return self._send(201, {"peerId": peer_id})
 
-        # POST /api/session
-        if path == "/api/session":
-            code = short_code()
+        match = re.fullmatch(r"/api/peer/([a-fA-F0-9]{24})/heartbeat", path)
+        if match:
+            peer_id = match.group(1).lower()
             with lock:
-                sessions[code] = {"offer": None, "answer": None, "candidates": [], "lastSeen": time.time()}
-            return self._send(201, {"code": code, "sessionId": code})
-
-        # POST /api/session/:code
-        m_session = re.match(r"^/api/session/([A-Z0-9]+)$", path, re.IGNORECASE)
-        if m_session:
-            code = m_session.group(1).upper()
-            body = self._read_json()
-            with lock:
-                s = sessions.get(code)
-                if not s:
-                    return self._send(404, {"error": "sesión no encontrada"})
-                if "offer" in body:
-                    s["offer"] = body["offer"]
-                if "answer" in body:
-                    s["answer"] = body["answer"]
-                if "candidate" in body:
-                    s.setdefault("candidates", []).append(body["candidate"])
-                s["lastSeen"] = time.time()
-                return self._send(200, {"code": code, "offer": s["offer"], "answer": s["answer"], "candidates": s.get("candidates", [])})
-
-        # POST /api/session/:code/candidates
-        m_cand = re.match(r"^/api/session/([A-Z0-9]+)/candidates$", path, re.IGNORECASE)
-        if m_cand:
-            code = m_cand.group(1).upper()
-            body = self._read_json()
-            sender = body.get("from")
-            if sender not in ("offerer", "answerer") or not isinstance(body.get("candidate"), dict):
-                return self._send(400, {"error": "candidato ICE no válido"})
-            with lock:
-                s = sessions.get(code)
-                if not s:
-                    return self._send(404, {"error": "sesión no encontrada"})
-                s.setdefault("candidates", []).append({"from": sender, "candidate": body["candidate"]})
-                s["lastSeen"] = time.time()
-                return self._send(200, {"ok": True})
-
-        return self._send(404, {"error": "ruta no encontrada"})
-
-    # ---- DELETE ----
-    def do_DELETE(self):
-        path = urlparse(self.path).path
-
-        # DELETE /api/peer/:peerId
-        m_peer = re.match(r"^/api/peer/([A-Z0-9]+)$", path, re.IGNORECASE)
-        if m_peer:
-            peer_id = m_peer.group(1).upper()
-            with lock:
-                existed = peers_presence.pop(peer_id, None) is not None
-            return self._send(200 if existed else 404, {"ok": existed})
-
-        # DELETE /api/session/:code
-        m_session = re.match(r"^/api/session/([A-Z0-9]+)$", path, re.IGNORECASE)
-        if m_session:
-            code = m_session.group(1).upper()
-            with lock:
-                sessions.pop(code, None)
+                if not self._authorized(peer_id):
+                    return self._send(403, {"error": "peer no autorizado"})
+                peers[peer_id]["lastSeen"] = time.time()
             return self._send(200, {"ok": True})
 
+        if path in ("/api/message", "/api/messages"):
+            sender = body.get("from", "")
+            recipient = body.get("to", "")
+            message_list = body.get("messages") if path == "/api/messages" else [body.get("message")]
+            if (not isinstance(sender, str) or not PEER_ID_RE.fullmatch(sender) or
+                    not isinstance(recipient, str) or not PEER_ID_RE.fullmatch(recipient) or
+                    not isinstance(message_list, list) or not message_list or
+                    len(message_list) > MAX_BATCH_MESSAGES or
+                    any(not isinstance(message, dict) for message in message_list)):
+                return self._send(400, {"error": "mensaje no válido"})
+            sender, recipient = sender.lower(), recipient.lower()
+            encoded_messages = []
+            for message in message_list:
+                size = len(json.dumps(message, separators=(",", ":")).encode("utf-8"))
+                accounted_size = estimate_message_memory(message)
+                if accounted_size is None:
+                    return self._send(413, {"error": "mensaje con estructura demasiado grande"})
+                encoded_messages.append((message, size, accounted_size))
+            if any(size > 128 * 1024 for _, size, _ in encoded_messages):
+                return self._send(413, {"error": "mensaje demasiado grande"})
+            with lock:
+                if not self._authorized(sender):
+                    return self._send(403, {"error": "peer no autorizado"})
+                queue = queues.get(recipient, [])
+                queued_size = queue_bytes.get(recipient, 0)
+                total_size = sum(accounted_size for _, _, accounted_size in encoded_messages)
+                if (len(queue) + len(encoded_messages) > MAX_QUEUE_MESSAGES or
+                        queued_size + total_size > MAX_QUEUE_BYTES or
+                        queued_bytes_total + total_size > MAX_TOTAL_QUEUE_BYTES or
+                        queued_message_count + len(encoded_messages) > MAX_TOTAL_QUEUE_MESSAGES):
+                    return self._send(429, {"error": "cola del destinatario llena"})
+                queued_at = time.time()
+                queue.extend({"from": sender, "message": message, "queuedAt": queued_at,
+                              "size": size, "accountedSize": accounted_size}
+                             for message, size, accounted_size in encoded_messages)
+                queues[recipient] = queue
+                queue_bytes[recipient] = queued_size + total_size
+                queued_bytes_total += total_size
+                queued_message_count += len(encoded_messages)
+                peers[sender]["lastSeen"] = time.time()
+            return self._send(202, {"queued": len(encoded_messages)})
+
         return self._send(404, {"error": "ruta no encontrada"})
+
+    def do_DELETE(self):
+        match = re.fullmatch(r"/api/peer/([a-fA-F0-9]{24})", urlparse(self.path).path)
+        if not match:
+            return self._send(404, {"error": "ruta no encontrada"})
+        peer_id = match.group(1).lower()
+        with lock:
+            if not self._authorized(peer_id):
+                return self._send(403, {"error": "peer no autorizado"})
+            peers.pop(peer_id, None)
+        return self._send(200, {"ok": True})
 
 
 if __name__ == "__main__":
-    # Iniciar el hilo demonio para limpiar sesiones caducadas
-    cleaner = threading.Thread(target=clean_expired, daemon=True)
-    cleaner.start()
-
-    server = ThreadingHTTPServer((HOST, PORT), SignalingHandler)
-    print(f"[rummage-signal] Escuchando en http://{HOST}:{PORT}")
-    print("[rummage-signal] API presencia: POST/DELETE /api/peer y GET /api/peers")
-    print("[rummage-signal] API handshake: POST/GET/DELETE /api/session/:code")
-
+    threading.Thread(target=clean_expired, daemon=True).start()
+    server = BoundedThreadingHTTPServer((HOST, PORT), RelayHandler)
+    print(f"[rummage-relay] Escuchando en http://{HOST}:{PORT}")
+    print("[rummage-relay] API: POST /api/peer, GET /api/peers, GET /api/peer/:id/messages, POST /api/messages")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n[rummage-signal] Servidor detenido.")
+        print("\n[rummage-relay] Servidor detenido.")
         server.server_close()
