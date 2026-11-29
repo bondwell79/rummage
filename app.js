@@ -411,8 +411,8 @@
             ${renderDealParticipant(participant.name, participant.avatar, participant.city)}
           </div>
           <span class="closed-deal-price">${formatPrice(deal.price)}</span>
-          ${attachment ? `<div class="closed-deal-document"><button type="button" class="ghost" data-action="download-document" data-id="${escapeHtml(deal.id)}">Descargar ${escapeHtml(attachment.name)}</button></div>` : ''}
           <div class="closed-deal-actions">
+            ${attachment ? `<button type="button" class="ghost" title="${escapeHtml(attachment.name)}" data-action="download-document" data-id="${escapeHtml(deal.id)}">Descargar documento</button>` : ''}
             <button type="button" class="ghost closed-deal-open" data-action="open" data-id="${escapeHtml(deal.id)}">Abrir chat</button>
             <button type="button" class="danger" data-action="delete" data-id="${escapeHtml(deal.id)}">Eliminar</button>
           </div>

@@ -139,7 +139,13 @@ const P2P = (() => {
     if (message.type === 'hello') {
       await Replication.peerConnected(from);
     } else if (message.type === 'deal-document') {
-      if (await Store.saveDealDocument(message, from) === 'pending') return [];
+      const saved = await Store.saveDealDocument(message, from);
+      if (saved === 'pending') {
+        console.info('[Relay] Documento retenido hasta recibir el estado de compraventa cerrada.');
+        return [];
+      }
+      if (saved) console.info('[Relay] Documento de compraventa guardado para el comprador.');
+      else console.warn('[Relay] Documento de compraventa rechazado por permisos o formato.');
     } else if (message.type === 'deal-message' && message.message) {
       await Store.merge({ messages: [message.message] }, from);
     } else if (message.type === 'sync' && message.data && typeof message.data === 'object') {

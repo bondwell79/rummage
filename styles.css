@@ -177,7 +177,6 @@ button.primary:hover { filter: brightness(1.08); }
 .closed-deal-info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .closed-deal-unread { align-self: flex-start; padding: 3px 8px; border-radius: 12px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
 .closed-deal-price { color: var(--accent); font-weight: 700; white-space: nowrap; }
-.closed-deal-document { flex: 0 0 100%; }
 .closed-deal-open { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .closed-deal-actions { display: flex; align-items: center; gap: 8px; }
 .chat-card { max-width: 680px; }

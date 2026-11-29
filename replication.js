@@ -33,8 +33,13 @@ const Replication = (() => {
 
   async function publishTo(peerId, { force = false } = {}) {
     if (!peerId || peerId === P2P.localId) return false;
-    if (activePublishes.has(peerId)) return activePublishes.get(peerId);
+    const active = activePublishes.get(peerId);
+    if (active) {
+      active.forceAgain = true;
+      return active.promise;
+    }
 
+    const job = { forceAgain: false, promise: null };
     const publishing = (async () => {
       const snapshot = await Store.snapshot(peerId);
       const documents = await Store.getDealDocumentsForPeer(peerId);
@@ -51,6 +56,9 @@ const Replication = (() => {
         data: snapshot,
       });
       if (!sent) return false;
+      if (documents.length) {
+        console.info(`[Replication] Enviando ${documents.length} documento(s) cerrado(s) a ${peerId}.`);
+      }
       for (const document of documents) {
         const payload = await Store.makeDealDocumentMessage(document);
         const documentSent = await P2P.sendToPeer(peerId, {
@@ -64,9 +72,12 @@ const Replication = (() => {
       return true;
     })();
 
-    activePublishes.set(peerId, publishing);
-    try { return await publishing; }
-    finally { activePublishes.delete(peerId); }
+    job.promise = publishing.finally(async () => {
+      if (activePublishes.get(peerId) === job) activePublishes.delete(peerId);
+      if (job.forceAgain) await publishTo(peerId, { force: true });
+    });
+    activePublishes.set(peerId, job);
+    return job.promise;
   }
 
   async function publishAll({ force = false } = {}) {
