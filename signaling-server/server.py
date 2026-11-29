@@ -10,7 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PORT = int(os.environ.get("PORT", 8787))
+PORT = int(os.environ.get("PORT", 8080))
 HOST = "0.0.0.0"
 MAX_PROCESS_MEMORY_BYTES = 512 * 1024 * 1024
 MAX_BODY_BYTES = 512 * 1024
@@ -27,7 +27,7 @@ MAX_TOTAL_QUEUE_BYTES = 256 * 1024 * 1024
 MAX_POLL_MESSAGES = 100
 MAX_POLL_BYTES = 1 * 1024 * 1024
 PRESENCE_TTL_SEC = 15 * 60
-QUEUE_TTL_SEC = 15 * 60
+QUEUE_TTL_SEC = 6 * 3600
 MESSAGE_LEASE_SEC = 60
 MESSAGE_OVERHEAD_BYTES = 1_024
 PEER_ID_RE = re.compile(r"^[a-f0-9]{24}$", re.IGNORECASE)
