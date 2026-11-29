@@ -15,7 +15,7 @@ const Replication = (() => {
     catch (error) { console.warn('[Replication] No se pudo guardar el estado local:', error.message); }
   }
 
-  async function snapshotVersion(snapshot) {
+  async function snapshotVersion(snapshot, documents) {
     const products = snapshot.products.map(item => [
       item.id, item.revision || 0, item.updatedAt || item.timestamp || 0,
       item.deleted ? 1 : 0, item.image?.length || 0, item.authorAvatar?.length || 0,
@@ -24,7 +24,9 @@ const Replication = (() => {
     const deals = snapshot.deals.map(item => [item.id, item.revision || 0, item.updatedAt || item.timestamp || 0])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const messages = snapshot.messages.map(item => item.id).sort();
-    const data = new TextEncoder().encode(JSON.stringify({ products, reviews, deals, messages }));
+    const attachmentIndex = documents.map(item => [item.dealId, item.productId, item.name, item.type, item.size, item.updatedAt])
+      .sort((a, b) => String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0);
+    const data = new TextEncoder().encode(JSON.stringify({ products, reviews, deals, messages, documents: attachmentIndex }));
     const digest = await crypto.subtle.digest('SHA-256', data);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   }
@@ -35,7 +37,8 @@ const Replication = (() => {
 
     const publishing = (async () => {
       const snapshot = await Store.snapshot(peerId);
-      const digest = await snapshotVersion(snapshot);
+      const documents = await Store.getDealDocumentsForPeer(peerId);
+      const digest = await snapshotVersion(snapshot, documents);
       const cache = readCache();
       const previous = cache[peerId];
       const now = Date.now();
@@ -48,6 +51,14 @@ const Replication = (() => {
         data: snapshot,
       });
       if (!sent) return false;
+      for (const document of documents) {
+        const payload = await Store.makeDealDocumentMessage(document);
+        const documentSent = await P2P.sendToPeer(peerId, {
+          ...payload,
+          replicationId: `${digest}.doc.${document.dealId}.${bucket}`,
+        });
+        if (!documentSent) return false;
+      }
       cache[peerId] = { digest, publishedAt: now };
       writeCache(cache);
       return true;

@@ -5,7 +5,7 @@
 
 const Store = (() => {
   const DB_NAME = 'rummage-db';
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
   let dbPromise = null;
 
   function createId() {
@@ -25,7 +25,7 @@ const Store = (() => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = (e) => {
         const db = req.result;
-        ['products', 'reviews', 'deals', 'messages'].forEach((name) => {
+        ['products', 'reviews', 'deals', 'messages', 'product-documents', 'deal-documents'].forEach((name) => {
           if (!db.objectStoreNames.contains(name)) {
             db.createObjectStore(name, { keyPath: 'id' });
           }
@@ -56,6 +56,11 @@ const Store = (() => {
     return promisifyRequest(store.getAll());
   }
 
+  async function getItem(storeName, id) {
+    const { store } = await openTx(storeName, 'readonly');
+    return promisifyRequest(store.get(id));
+  }
+
   async function put(storeName, item) {
     const { store } = await openTx(storeName, 'readwrite');
     return promisifyRequest(store.put(item));
@@ -67,22 +72,129 @@ const Store = (() => {
   }
 
   /* ---- Productos (anuncios) ---- */
-  async function addProduct(product) {
+  const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+  async function validateDocumentBlob(blob, name) {
+    if (!(blob instanceof Blob) || blob.size <= 0 || blob.size > MAX_DOCUMENT_BYTES) {
+      throw new Error('El documento debe pesar entre 1 byte y 10 MiB.');
+    }
+    const filename = String(name || 'documento').replace(/[\\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 150);
+    const extension = filename.toLowerCase().split('.').pop();
+    const header = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    const isPdf = String.fromCharCode(...header.slice(0, 5)) === '%PDF-';
+    const isZip = header[0] === 0x50 && header[1] === 0x4b &&
+      [[0x03, 0x04], [0x05, 0x06], [0x07, 0x08]].some(signature => header[2] === signature[0] && header[3] === signature[1]);
+    if ((extension === 'pdf' && isPdf) || (extension === 'zip' && isZip)) {
+      return { name: filename, type: isPdf ? 'application/pdf' : 'application/zip' };
+    }
+    throw new Error('El archivo debe ser un PDF o ZIP válido.');
+  }
+
+  async function makeProductDocumentRecord(productId, file, updatedAt) {
+    const validated = await validateDocumentBlob(file, file.name);
+    return {
+      id: productId, ...validated, size: file.size,
+      blob: new Blob([file], { type: validated.type }), updatedAt,
+    };
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function dataUrlToBlob(value) {
+    if (typeof value !== 'string' || value.length > 14 * 1024 * 1024) {
+      throw new Error('El documento recibido excede el tamaño permitido.');
+    }
+    const match = /^data:(application\/(?:pdf|zip));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    if (!match) throw new Error('Formato de documento recibido no válido.');
+    const binary = atob(match[2]);
+    if (binary.length > MAX_DOCUMENT_BYTES) throw new Error('El documento recibido excede 10 MiB.');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: match[1] });
+  }
+
+  async function addProduct(product, documentFile = null) {
     const timestamp = Date.now();
     const p = { ...product, id: product.id || createId(), timestamp, updatedAt: timestamp, revision: 0, deleted: false };
+    const documentRecord = documentFile ? await makeProductDocumentRecord(p.id, documentFile, timestamp) : null;
     await put('products', p);
+    if (documentRecord) await put('product-documents', documentRecord);
     broadcast();
     return p;
   }
   async function getProducts() { return getMany('products'); }
-  async function updateProduct(id, patch) {
+  async function updateProduct(id, patch, documentFile = null) {
     const products = await getProducts();
     const product = products.find(item => item.id === id && !item.deleted);
     if (!product) return false;
     const updatedAt = Math.max(Date.now(), (product.updatedAt || product.timestamp || 0) + 1);
+    const documentRecord = documentFile ? await makeProductDocumentRecord(id, documentFile, updatedAt) : null;
+    if (documentRecord) await put('product-documents', documentRecord);
     await put('products', { ...product, ...patch, updatedAt, revision: (product.revision || 0) + 1 });
     window.dispatchEvent(new CustomEvent('rummage:store-updated'));
     broadcast();
+    return true;
+  }
+
+  async function getProductDocument(productId) {
+    return getItem('product-documents', productId);
+  }
+
+  async function getDealDocument(dealId) {
+    return getItem('deal-documents', dealId);
+  }
+
+  async function getDealDocumentsForPeer(peerId) {
+    const deals = (await getDeals()).filter(deal => deal.status === 'closed' &&
+      deal.sellerId === P2P.localId && [deal.buyerId, deal.buyerPeerId].includes(peerId));
+    const documents = [];
+    for (const deal of deals) {
+      const document = await getProductDocument(deal.productId);
+      if (document) documents.push({ dealId: deal.id, productId: deal.productId, ...document });
+    }
+    return documents;
+  }
+
+  async function makeDealDocumentMessage(document) {
+    return {
+      type: 'deal-document',
+      dealId: document.dealId,
+      productId: document.productId,
+      name: document.name,
+      mimeType: document.type,
+      size: document.size,
+      updatedAt: document.updatedAt,
+      dataUrl: await blobToDataUrl(document.blob),
+    };
+  }
+
+  async function saveDealDocument(message, senderId) {
+    if (!message || typeof message.dealId !== 'string' || typeof message.productId !== 'string') return false;
+    const deal = (await getDeals()).find(item => item.id === message.dealId);
+    if (!deal || deal.status !== 'closed') return 'pending';
+    if (deal.sellerId !== senderId || ![deal.buyerId, deal.buyerPeerId].includes(P2P.localId) ||
+        deal.productId !== message.productId) return false;
+    let blob, validated;
+    try {
+      blob = dataUrlToBlob(message.dataUrl);
+      validated = await validateDocumentBlob(blob, message.name);
+    } catch { return false; }
+    if (message.size !== blob.size || message.mimeType !== validated.type) return false;
+    const existing = await getDealDocument(deal.id);
+    const updatedAt = Number.isFinite(message.updatedAt) ? message.updatedAt : Date.now();
+    if (existing && existing.updatedAt >= updatedAt) return true;
+    await put('deal-documents', {
+      id: deal.id, dealId: deal.id, productId: deal.productId,
+      ...validated, size: blob.size, blob: new Blob([blob], { type: validated.type }), updatedAt,
+    });
+    window.dispatchEvent(new CustomEvent('rummage:store-updated', { detail: { documentDealId: deal.id } }));
     return true;
   }
   async function deleteProduct(id) {
@@ -292,6 +404,7 @@ const Store = (() => {
 
   return {
     addProduct, getProducts, updateProduct, deleteProduct, updateProductsByAuthor,
+    getProductDocument, getDealDocument, getDealDocumentsForPeer, makeDealDocumentMessage, saveDealDocument,
     addReview, getReviews,
     addDeal, getDeals, updateDeal, getDealMessages, addDealMessage,
     saveProfile, loadProfile,

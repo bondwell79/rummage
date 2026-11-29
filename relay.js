@@ -138,6 +138,8 @@ const P2P = (() => {
 
     if (message.type === 'hello') {
       await Replication.peerConnected(from);
+    } else if (message.type === 'deal-document') {
+      if (await Store.saveDealDocument(message, from) === 'pending') return [];
     } else if (message.type === 'deal-message' && message.message) {
       await Store.merge({ messages: [message.message] }, from);
     } else if (message.type === 'sync' && message.data && typeof message.data === 'object') {

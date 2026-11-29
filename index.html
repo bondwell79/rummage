@@ -81,6 +81,10 @@
         <label>Imagen
           <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" />
         </label>
+        <label>Documento para el comprador (PDF o ZIP, máximo 10 MiB)
+          <input type="file" name="document" accept="application/pdf,application/zip,.pdf,.zip" />
+          <small id="productDocumentHint" class="hint">Solo se comparte con el comprador cuando la venta se cierra.</small>
+        </label>
         <button type="submit" class="primary">Publicar anuncio</button>
         <button type="button" id="cancelProductEdit" class="ghost" hidden>Cancelar edición</button>
       </form>
@@ -225,9 +229,9 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="relay.js?v=20261129-05"></script>
-  <script src="store.js?v=20261129-02"></script>
-  <script src="replication.js?v=20261129-01"></script>
-  <script src="app.js?v=20261129-03"></script>
+  <script src="relay.js?v=20261129-07"></script>
+  <script src="store.js?v=20261129-04"></script>
+  <script src="replication.js?v=20261129-03"></script>
+  <script src="app.js?v=20261129-06"></script>
 </body>
 </html>

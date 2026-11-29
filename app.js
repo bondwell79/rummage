@@ -380,6 +380,12 @@
     }
     if (unreadChanged) localStorage.setItem(UNREAD_CHAT_MESSAGES_KEY, JSON.stringify(unreadChatMessages));
     updateClosedDealsBadge(deals);
+    const buyerDocuments = new Map();
+    for (const deal of deals) {
+      if (!isCurrentBuyer(deal)) continue;
+      const attachment = await Store.getDealDocument(deal.id);
+      if (attachment) buyerDocuments.set(deal.id, attachment);
+    }
     const list = $('#closedDealsList');
     if (!deals.length) {
       list.innerHTML = '<p class="hint">Todavía no tienes compraventas cerradas.</p>';
@@ -396,6 +402,7 @@
             city: deal.sellerCity || product?.authorCity,
           };
       const unreadCount = unreadCountForDeal(deal.id);
+      const attachment = buyerDocuments.get(deal.id);
       return `
         <div class="card closed-deal">
           <img class="closed-deal-image" src="${escapeHtml(safeImageSrc(product?.image) || placeholderImg())}" alt="${escapeHtml(deal.productTitle || 'Producto')}" />
@@ -404,6 +411,7 @@
             ${renderDealParticipant(participant.name, participant.avatar, participant.city)}
           </div>
           <span class="closed-deal-price">${formatPrice(deal.price)}</span>
+          ${attachment ? `<div class="closed-deal-document"><button type="button" class="ghost" data-action="download-document" data-id="${escapeHtml(deal.id)}">Descargar ${escapeHtml(attachment.name)}</button></div>` : ''}
           <div class="closed-deal-actions">
             <button type="button" class="ghost closed-deal-open" data-action="open" data-id="${escapeHtml(deal.id)}">Abrir chat</button>
             <button type="button" class="danger" data-action="delete" data-id="${escapeHtml(deal.id)}">Eliminar</button>
@@ -475,6 +483,21 @@
     const button = event.target.closest('button[data-id]');
     if (!button) return;
     const { id, action } = button.dataset;
+    if (action === 'download-document') {
+      const deal = (await Store.getDeals()).find(item => item.id === id && item.status === 'closed' && isCurrentBuyer(item));
+      const attachment = deal && await Store.getDealDocument(id);
+      if (!attachment) { toast('El documento todavía no está disponible.', true); return; }
+      const url = URL.createObjectURL(attachment.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = attachment.name;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      return;
+    }
     if (action === 'delete') {
       const deal = (await Store.getDeals()).find(item => item.id === id && item.status === 'closed' && dealRole(item));
       if (!deal) {
@@ -706,6 +729,7 @@
   function resetProductEditor() {
     editingProductId = null;
     publishForm.reset();
+    $('#productDocumentHint').textContent = 'Solo se comparte con el comprador cuando la venta se cierra.';
     publishButton.textContent = 'Publicar anuncio';
     cancelProductEdit.hidden = true;
   }
@@ -728,6 +752,11 @@
       publishForm.elements.condition.value = product.condition || 'Nuevo';
       publishForm.elements.description.value = product.description || '';
       publishForm.elements.image.value = '';
+      publishForm.elements.document.value = '';
+      const attachedDocument = await Store.getProductDocument(product.id);
+      $('#productDocumentHint').textContent = attachedDocument
+        ? `Adjunto actual: ${attachedDocument.name}. Selecciona otro archivo para reemplazarlo.`
+        : 'Solo se comparte con el comprador cuando la venta se cierra.';
       publishButton.textContent = 'Guardar cambios';
       cancelProductEdit.hidden = false;
       document.querySelector('.tab[data-tab="publish"]').click();
@@ -781,17 +810,23 @@
       authorAvatar: profile.avatar || '',
       authorCity: profile.city || '',
     };
-    if (editingProductId) {
-      const updated = await Store.updateProduct(editingProductId, productData);
-      if (!updated) {
-        resetProductEditor();
-        toast('El anuncio ya no está disponible.', true);
-        return;
+    const documentFile = form.querySelector('[name=document]').files[0] || null;
+    try {
+      if (editingProductId) {
+        const updated = await Store.updateProduct(editingProductId, productData, documentFile);
+        if (!updated) {
+          resetProductEditor();
+          toast('El anuncio ya no está disponible.', true);
+          return;
+        }
+        toast('Anuncio actualizado.');
+      } else {
+        await Store.addProduct(productData, documentFile);
+        toast('Anuncio publicado y enviado a los peers conectados.');
       }
-      toast('Anuncio actualizado.');
-    } else {
-      await Store.addProduct(productData);
-      toast('Anuncio publicado y enviado a los peers conectados.');
+    } catch (error) {
+      toast(error.message || 'No se pudo guardar el anuncio o su documento.', true);
+      return;
     }
 
     resetProductEditor();

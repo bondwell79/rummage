@@ -6,6 +6,7 @@
 
 - Catálogo con búsqueda y filtros por categoría, ciudad y precio.
 - Publicación, edición y eliminación de anuncios con precio, descripción e imagen.
+- Documento PDF o ZIP privado por anuncio; se entrega al comprador tras cerrar la venta.
 - Perfil local con nombre, ciudad y avatar.
 - Ofertas, seguimiento de compraventas, valoraciones y chat asociado a una compraventa cerrada.
 - Descubrimiento automático y retransmisión de mensajes mediante un servidor relay.
@@ -17,6 +18,7 @@ La aplicación es HTML, CSS y JavaScript sin framework ni paso de compilación. 
 
 - `app.js` implementa la interfaz y las acciones de compraventa.
 - `store.js` persiste anuncios, valoraciones, ofertas y mensajes en **IndexedDB**. El perfil, el identificador local del peer y la configuración del servidor se guardan en **localStorage**.
+- `store.js` conserva los adjuntos del vendedor y los documentos recibidos por separado de los anuncios públicos.
 - `relay.js` implementa el transporte HTTP por relay; `replication.js` calcula versiones de snapshots, los vuelve a publicar cada 10 minutos y usa la fusión por ID/revisión de `store.js` para deduplicar el catálogo.
 - `signaling-server/server.py` descubre peers y retransmite temporalmente mensajes por colas en RAM, con reintento por lease y confirmación del cliente. No persiste datos ni usa una base de datos; el contenido pasa por el servidor y no tiene cifrado de extremo a extremo.
 
@@ -37,6 +39,8 @@ El servidor es parte del transporte de todos los mensajes, incluidos snapshots, 
 Al descubrir un peer y cada 10 minutos, `replication.js` publica una instantánea dirigida. También publica tras cambios locales, omitiendo versiones que ya envió recientemente. El receptor fusiona los registros en IndexedDB; productos se deduplican por ID y se resuelven por revisión/fecha de actualización, mientras que valoraciones y mensajes se deduplican por su ID.
 
 Las fotos seleccionadas se reescalan y convierten a WebP en el navegador: anuncios hasta 1280 px/768 KiB y avatares hasta 384 px/192 KiB (archivo de entrada máximo 5 MiB). Las instantáneas se dividen en fragmentos de 16 KiB, se agrupan en lotes y están limitadas a 64 MiB por transferencia. Los tratos y mensajes de chat se filtran por el ID declarado del peer y su participación; ese ID no está vinculado a una identidad verificada. El catálogo y las valoraciones se difunden a los peers activos. Al volver un peer, la sincronización entre las réplicas recupera sus datos; los mensajes ya encolados solo viven en RAM y caducan en 15 minutos.
+
+Cada anuncio puede tener un PDF o ZIP de hasta 10 MiB. El archivo queda en IndexedDB del vendedor, no aparece en el catálogo ni en snapshots públicos. Cuando el trato pasa a `closed`, el vendedor lo incluye únicamente en la sincronización dirigida a ese comprador; el comprador lo guarda en su IndexedDB y lo puede descargar desde Compraventas cerradas. El archivo pasa en texto claro por el relay durante la entrega y no debe contener información que requiera confidencialidad frente al servidor.
 
 ## Ejecución
 
