@@ -230,6 +230,7 @@ button.primary:hover { filter: brightness(1.08); }
 @media (max-width: 560px) {
   .brand-tagline { max-width: 100%; }
   .topbar-controls { align-items: flex-start; flex-direction: column; }
+  .tabs { flex: initial; width: 100%; }
   .userbox { width: 100%; gap: 8px; font-size: 11px; }
   .connection-status { flex: 1; min-width: 0; white-space: normal; }
   #userIdLabel { white-space: nowrap; }
