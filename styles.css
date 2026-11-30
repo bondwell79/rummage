@@ -248,3 +248,11 @@ button.primary:hover { filter: brightness(1.08); }
   .chat-form { align-items: stretch; flex-direction: column; }
   .chat-form button { align-self: flex-end; }
 }
+.bitcoin-wallet { margin: 18px 0; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255,255,255,.35); }
+.bitcoin-wallet h3 { margin: 0 0 12px; }
+.wallet-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.wallet-address { overflow-wrap: anywhere; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-family: ui-monospace, monospace; }
+.bitcoin-payment-dialog { display: flex; flex-direction: column; gap: 8px; }
+.bitcoin-payment-dialog h3, .bitcoin-payment-dialog p { margin: 4px 0; }
+.bitcoin-pay-link { display: inline-block; align-self: flex-start; text-decoration: none; }
+.bitcoin-payment-dialog button:disabled { opacity: .55; cursor: not-allowed; }

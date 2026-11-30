@@ -7,7 +7,7 @@
   <title>rummage — Compraventa P2P</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=20261129-17" />
+  <link rel="stylesheet" href="styles.css?v=20261130-01" />
 </head>
 <body>
   <header class="topbar">
@@ -197,6 +197,14 @@
           <img id="profilePreview" alt="Foto de perfil actual" hidden />
           <span id="profileAvatarFallback" aria-hidden="true">?</span>
         </div>
+        <div class="bitcoin-wallet">
+          <h3>Wallet Bitcoin externo</h3>
+          <label>Dirección para recibir pagos
+            <input type="text" id="bitcoinAddress" inputmode="text" autocomplete="off" maxlength="90" placeholder="bc1… o dirección Bitcoin" />
+          </label>
+          <button type="button" class="ghost" id="copyBitcoinAddressBtn">Copiar dirección</button>
+          <p class="wallet-note">La app no genera ni guarda claves privadas y no puede consultar el saldo. Comprueba la dirección y su checksum en tu wallet externo. Guarda y recupera las claves desde ese wallet; la dirección se comparte en tus anuncios.</p>
+        </div>
         <button id="saveProfileBtn" class="primary">Guardar perfil y conectar</button>
         <aside class="privacy-notice" aria-labelledby="privacyNoticeTitle">
           <h3 id="privacyNoticeTitle">Privacidad y funcionamiento</h3>
@@ -240,10 +248,11 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
+  <script src="monedero.js?v=20261130-01"></script>
   <script src="relay.js?v=20261129-08"></script>
   <script src="store.js?v=20261129-04"></script>
   <script src="replication.js?v=20261129-04"></script>
-  <script src="app.js?v=20261129-07"></script>
+  <script src="app.js?v=20261130-01"></script>
   <script src="pwa.js?v=20261129-01"></script>
 </body>
 </html>

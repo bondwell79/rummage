@@ -17,7 +17,7 @@ const Store = (() => {
   }
 
   /* ---- Datos locales del usuario actual ---- */
-  let localProfile = { name: '', avatar: '', city: '' };
+  let localProfile = { name: '', avatar: '', city: '', bitcoinAddress: '' };
 
   async function openDb() {
     if (dbPromise) return dbPromise;

@@ -18,6 +18,7 @@
   // Restaurar los datos del perfil si ya existen.
   if (savedProfile.name) document.getElementById('profileName').value = savedProfile.name;
   if (savedProfile.city) document.getElementById('profileCity').value = savedProfile.city;
+  if (savedProfile.bitcoinAddress) document.getElementById('bitcoinAddress').value = savedProfile.bitcoinAddress;
 
   /* ---- Helpers de UI ---- */
   const $ = (sel) => document.querySelector(sel);
@@ -266,6 +267,7 @@
         sellerName: currentProduct.authorName,
         sellerAvatar: currentProduct.authorAvatar || '',
         sellerCity: currentProduct.authorCity || '',
+        sellerBitcoinAddress: currentProduct.authorBitcoinAddress || '',
         buyerId: P2P.localId,
         buyerName: buyerProfile.name || 'invitado',
         buyerAvatar: buyerProfile.avatar || '',
@@ -569,6 +571,83 @@
     return `<div class="deal-actions">${actions}${deleteButton}</div>`;
   }
 
+  async function openBitcoinPaymentDialog(deal) {
+    const sellerAddress = deal.sellerBitcoinAddress || '';
+    if (!Monedero.isBitcoinAddress(sellerAddress)) {
+      toast('El vendedor no ha configurado una dirección Bitcoin con formato reconocido.', true);
+      return;
+    }
+    const agreedEuros = Number(deal.offerAmount);
+    let quote;
+    try {
+      quote = await Monedero.quoteSatoshis(agreedEuros);
+    } catch (error) {
+      toast(error.message || 'No se pudo preparar el pago Bitcoin.', true);
+      return;
+    }
+
+    const btcAmount = Monedero.formatBtc(quote.satoshis);
+    const paymentUri = Monedero.createPaymentUri({
+      address: sellerAddress,
+      satoshis: quote.satoshis,
+      label: deal.sellerName || 'Vendedor rummage',
+      message: deal.productTitle || 'Compra en rummage',
+    });
+    const dialog = document.createElement('div');
+    dialog.className = 'modal';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.innerHTML = `
+      <div class="modal-card form-card bitcoin-payment-dialog">
+        <button type="button" class="close-btn" aria-label="Cerrar">&times;</button>
+        <h3>Pago con Bitcoin</h3>
+        <p>Importe acordado: <strong>${formatPrice(agreedEuros)}</strong></p>
+        <p>Solicitud externa: <strong>${btcAmount} BTC (${quote.satoshis.toLocaleString('es-ES')} sats)</strong></p>
+        <p class="wallet-note">Cotización orientativa EUR/BTC de CoinGecko, consultada ${new Date(quote.fetchedAt).toLocaleString('es-ES')}. La comisión de red del wallet externo puede ser adicional.</p>
+        <p class="wallet-address"><strong>Destino:</strong> ${escapeHtml(sellerAddress)}</p>
+        <a class="primary bitcoin-pay-link" href="${escapeHtml(paymentUri)}">Abrir wallet externo y pagar</a>
+        <p class="wallet-note">rummage no puede verificar la transacción. Revisa la dirección y el importe en tu wallet antes de firmar.</p>
+        <button type="button" class="ghost" id="confirmBitcoinPayment" disabled>He enviado el pago, cerrar compraventa</button>
+      </div>`;
+    document.body.appendChild(dialog);
+
+    const close = () => dialog.remove();
+    dialog.querySelector('.close-btn').addEventListener('click', close);
+    dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+    const paymentLink = dialog.querySelector('.bitcoin-pay-link');
+    const confirmButton = dialog.querySelector('#confirmBitcoinPayment');
+    paymentLink.addEventListener('click', () => { confirmButton.disabled = false; });
+    confirmButton.addEventListener('click', async () => {
+      confirmButton.disabled = true;
+      const latestDeal = (await Store.getDeals()).find(item => item.id === deal.id);
+      if (!latestDeal || !isCurrentBuyer(latestDeal) || latestDeal.status !== 'accepted') {
+        close();
+        toast('El trato ya no está disponible para confirmar.', true);
+        await renderDeals();
+        return;
+      }
+      const buyerProfile = Store.loadProfile();
+      const closed = await Store.updateDeal(deal.id, {
+        status: 'closed',
+        closedAt: Date.now(),
+        paymentConfirmedAt: Date.now(),
+        paymentSatoshis: quote.satoshis,
+        buyerName: buyerProfile.name || latestDeal.buyerName,
+        buyerAvatar: buyerProfile.avatar || latestDeal.buyerAvatar || '',
+      });
+      if (!closed) {
+        confirmButton.disabled = false;
+        toast('No se pudo cerrar la compraventa.', true);
+        return;
+      }
+      if (latestDeal.productId) await Store.deleteProduct(latestDeal.productId);
+      close();
+      toast('Compraventa cerrada. El pago fue confirmado por ti, no verificado por la app.');
+      await renderDeals();
+      await renderClosedDeals();
+    });
+  }
+
   /* ---- Acciones de ofertas (delegación de eventos) ---- */
   $('#dealsList').addEventListener('click', async (e) => {
     const btn = e.target.closest('button');
@@ -596,16 +675,8 @@
         await renderDeals();
         return;
       }
-      const buyerProfile = Store.loadProfile();
-      const closed = await Store.updateDeal(id, {
-        status: 'closed',
-        closedAt: Date.now(),
-        buyerName: buyerProfile.name || deal.buyerName,
-        buyerAvatar: buyerProfile.avatar || deal.buyerAvatar || '',
-      });
-      if (!closed) { toast('No se pudo cerrar la compraventa.', true); return; }
-      if (deal.productId) await Store.deleteProduct(deal.productId);
-      toast('¡Compra registrada! Gracias por tu compra.');
+      await openBitcoinPaymentDialog(deal);
+      return;
     }
     renderDeals();
     renderClosedDeals();
@@ -681,19 +752,36 @@
     profileCitySavePromise = Store.saveProfile({ city: event.target.value });
   });
 
+  $('#copyBitcoinAddressBtn').addEventListener('click', async () => {
+    const address = $('#bitcoinAddress').value.trim();
+    if (!Monedero.isBitcoinAddress(address)) { toast('Introduce una dirección Bitcoin con formato reconocido.', true); return; }
+    try {
+      await navigator.clipboard.writeText(address);
+      toast('Dirección Bitcoin copiada.');
+    } catch {
+      toast('No se pudo copiar la dirección.', true);
+    }
+  });
+
   $('#saveProfileBtn').addEventListener('click', async () => {
     await Promise.all([profileImageSavePromise, profileCitySavePromise]);
     const name = document.getElementById('profileName').value.trim();
     if (!name) { toast('Introduce un nombre de usuario.', true); return; }
     const city = document.getElementById('profileCity').value;
+    const bitcoinAddress = $('#bitcoinAddress').value.trim();
     const currentProfile = Store.loadProfile();
     if (!city) { toast('Selecciona tu ciudad.', true); return; }
     if (!currentProfile.avatar) { toast('Añade una foto de perfil.', true); return; }
-    const profile = await Store.saveProfile({ name, city });
+    if (bitcoinAddress && !Monedero.isBitcoinAddress(bitcoinAddress)) {
+      toast('La dirección Bitcoin no tiene un formato reconocido.', true);
+      return;
+    }
+    const profile = await Store.saveProfile({ name, city, bitcoinAddress });
     await Store.updateProductsByAuthor(P2P.localId, {
       authorName: profile.name,
       authorAvatar: profile.avatar || '',
       authorCity: profile.city || '',
+      authorBitcoinAddress: profile.bitcoinAddress || '',
     });
     renderProfilePreview(profile);
     toast('Perfil guardado. Conectando...');
@@ -711,6 +799,7 @@
           authorName: profile.name,
           authorAvatar: profile.avatar,
           authorCity: profile.city || '',
+          authorBitcoinAddress: profile.bitcoinAddress || '',
         });
         renderProfilePreview(profile);
         toast('Foto de perfil actualizada.');
@@ -809,6 +898,7 @@
       authorName: profile.name,
       authorAvatar: profile.avatar || '',
       authorCity: profile.city || '',
+      authorBitcoinAddress: profile.bitcoinAddress || '',
     };
     const documentFile = form.querySelector('[name=document]').files[0] || null;
     try {
