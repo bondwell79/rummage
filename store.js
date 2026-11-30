@@ -6,7 +6,13 @@
 const Store = (() => {
   const DB_NAME = 'rummage-db';
   const DB_VERSION = 3;
+  const PRODUCT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
   let dbPromise = null;
+
+  function productExpiresAt(product) {
+    if (Number.isFinite(product.expiresAt)) return product.expiresAt;
+    return (Number.isFinite(product.timestamp) ? product.timestamp : 0) + PRODUCT_LIFETIME_MS;
+  }
 
   function createId() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -87,7 +93,9 @@ const Store = (() => {
     if ((extension === 'pdf' && isPdf) || (extension === 'zip' && isZip)) {
       return { name: filename, type: isPdf ? 'application/pdf' : 'application/zip' };
     }
-    throw new Error('El archivo debe ser un PDF o ZIP válido.');
+    if (extension === 'md') return { name: filename, type: 'text/markdown' };
+    if (extension === 'txt') return { name: filename, type: 'text/plain' };
+    throw new Error('El archivo debe ser un PDF, ZIP, MD o TXT válido.');
   }
 
   async function makeProductDocumentRecord(productId, file, updatedAt) {
@@ -111,7 +119,7 @@ const Store = (() => {
     if (typeof value !== 'string' || value.length > 14 * 1024 * 1024) {
       throw new Error('El documento recibido excede el tamaño permitido.');
     }
-    const match = /^data:(application\/(?:pdf|zip));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    const match = /^data:(application\/(?:pdf|zip)|text\/(?:markdown|plain));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
     if (!match) throw new Error('Formato de documento recibido no válido.');
     const binary = atob(match[2]);
     if (binary.length > MAX_DOCUMENT_BYTES) throw new Error('El documento recibido excede 10 MiB.');
@@ -122,14 +130,20 @@ const Store = (() => {
 
   async function addProduct(product, documentFile = null) {
     const timestamp = Date.now();
-    const p = { ...product, id: product.id || createId(), timestamp, updatedAt: timestamp, revision: 0, deleted: false };
+    const p = {
+      ...product, id: product.id || createId(), timestamp, expiresAt: timestamp + PRODUCT_LIFETIME_MS,
+      updatedAt: timestamp, revision: 0, deleted: false,
+    };
     const documentRecord = documentFile ? await makeProductDocumentRecord(p.id, documentFile, timestamp) : null;
     await put('products', p);
     if (documentRecord) await put('product-documents', documentRecord);
     broadcast();
     return p;
   }
-  async function getProducts() { return getMany('products'); }
+  async function getProducts({ broadcastChanges = true } = {}) {
+    await expireProducts({ broadcastChanges });
+    return (await getMany('products')).map(product => ({ ...product, expiresAt: productExpiresAt(product) }));
+  }
   async function updateProduct(id, patch, documentFile = null) {
     const products = await getProducts();
     const product = products.find(item => item.id === id && !item.deleted);
@@ -137,7 +151,10 @@ const Store = (() => {
     const updatedAt = Math.max(Date.now(), (product.updatedAt || product.timestamp || 0) + 1);
     const documentRecord = documentFile ? await makeProductDocumentRecord(id, documentFile, updatedAt) : null;
     if (documentRecord) await put('product-documents', documentRecord);
-    await put('products', { ...product, ...patch, updatedAt, revision: (product.revision || 0) + 1 });
+    await put('products', {
+      ...product, ...patch, expiresAt: productExpiresAt(product),
+      updatedAt, revision: (product.revision || 0) + 1,
+    });
     window.dispatchEvent(new CustomEvent('rummage:store-updated'));
     broadcast();
     return true;
@@ -206,6 +223,26 @@ const Store = (() => {
     window.dispatchEvent(new CustomEvent('rummage:store-updated'));
     broadcast();
     return true;
+  }
+
+  async function expireProducts({ broadcastChanges = true } = {}) {
+    const now = Date.now();
+    const products = await getMany('products');
+    const expired = products.filter(product => !product.deleted && now >= productExpiresAt(product));
+    for (const product of expired) {
+      await put('products', {
+        ...product,
+        expiresAt: productExpiresAt(product),
+        deleted: true,
+        updatedAt: Math.max(now, (product.updatedAt || product.timestamp || 0) + 1),
+        revision: (product.revision || 0) + 1,
+      });
+    }
+    if (expired.length) {
+      window.dispatchEvent(new CustomEvent('rummage:store-updated'));
+      if (broadcastChanges) broadcast();
+    }
+    return expired.length;
   }
   async function updateProductsByAuthor(authorId, patch) {
     const products = await getProducts();
@@ -336,7 +373,7 @@ const Store = (() => {
   /* ---- Snapshot completo para sincronizar con un peer ---- */
   async function snapshot(peerId = '') {
     const [products, reviews, allDeals, allMessages] = await Promise.all([
-      getProducts(), getReviews(), getDeals(), getMany('messages'),
+      getProducts({ broadcastChanges: false }), getReviews(), getDeals(), getMany('messages'),
     ]);
     const deals = peerId
       ? allDeals.filter(deal => [deal.sellerId, deal.buyerId, deal.buyerPeerId].includes(peerId))
@@ -403,7 +440,7 @@ const Store = (() => {
   }
 
   return {
-    addProduct, getProducts, updateProduct, deleteProduct, updateProductsByAuthor,
+    addProduct, getProducts, updateProduct, deleteProduct, expireProducts, updateProductsByAuthor,
     getProductDocument, getDealDocument, getDealDocumentsForPeer, makeDealDocumentMessage, saveDealDocument,
     addReview, getReviews,
     addDeal, getDeals, updateDeal, getDealMessages, addDealMessage,

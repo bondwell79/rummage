@@ -18,7 +18,7 @@ const Replication = (() => {
   async function snapshotVersion(snapshot, documents) {
     const products = snapshot.products.map(item => [
       item.id, item.revision || 0, item.updatedAt || item.timestamp || 0,
-      item.deleted ? 1 : 0, item.image?.length || 0, item.authorAvatar?.length || 0,
+      item.deleted ? 1 : 0, item.expiresAt || 0, item.image?.length || 0, item.authorAvatar?.length || 0,
     ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const reviews = snapshot.reviews.map(item => item.id).sort();
     const deals = snapshot.deals.map(item => [item.id, item.revision || 0, item.updatedAt || item.timestamp || 0])

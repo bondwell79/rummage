@@ -14,6 +14,7 @@
 
   const localId = await P2P.initLocalId();
   document.getElementById('userIdLabel').textContent = `ID: ${localId}`;
+  await Store.expireProducts();
 
   // Restaurar los datos del perfil si ya existen.
   if (savedProfile.name) document.getElementById('profileName').value = savedProfile.name;
@@ -156,6 +157,7 @@
           <strong>${escapeHtml(product.title)}</strong>
           <div class="price">${formatPrice(product.price)}</div>
           <div class="hint">${escapeHtml(product.category || 'Otros')} · ${escapeHtml(product.condition || '')}</div>
+          <div class="hint">Caduca el ${new Date(product.expiresAt).toLocaleString('es-ES')}</div>
         </div>
         <div class="my-product-actions">
           <button type="button" class="ghost" data-act="edit" data-id="${escapeHtml(product.id)}">Editar</button>
@@ -916,6 +918,10 @@
     const profile = Store.loadProfile();
 
     if (!profile.name) { toast('Primero configura tu nombre de usuario en Perfil.', true); return; }
+    if (!Monedero.isBitcoinAddress(profile.bitcoinAddress)) {
+      toast('Indica una dirección Bitcoin válida en Perfil para poder vender.', true);
+      return;
+    }
 
     const existing = editingProductId
       ? (await Store.getProducts()).find(product => product.id === editingProductId && !product.deleted)
@@ -1054,6 +1060,9 @@
   }
 
   setInterval(refreshConnectionStatus, 1000);
+  setInterval(() => Store.expireProducts().catch(error => {
+    console.warn('[Store] No se pudieron caducar los anuncios:', error);
+  }), 60 * 1000);
 
   /* ---- Valoraciones recibidas y resumen del perfil ---- */
   async function renderMyRating() {

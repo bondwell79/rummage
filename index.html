@@ -92,11 +92,13 @@
         <label>Imagen
           <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" />
         </label>
-        <label>Documento para el comprador (PDF o ZIP, máximo 10 MiB)
-          <input type="file" name="document" accept="application/pdf,application/zip,.pdf,.zip" />
+        <label>Documento para el comprador (PDF, ZIP, MD o TXT, máximo 10 MiB)
+          <input type="file" name="document" accept="application/pdf,application/zip,text/markdown,text/plain,.pdf,.zip,.md,.txt" />
           <small id="productDocumentHint" class="hint">Solo se comparte con el comprador cuando la venta se cierra.</small>
         </label>
         <button type="submit" class="primary">Publicar anuncio</button>
+        <br />
+        <small class="hint">***El anuncio estará visible durante un periodo de 7 días.</small>
         <button type="button" id="cancelProductEdit" class="ghost" hidden>Cancelar edición</button>
       </form>
     </section>
@@ -203,7 +205,7 @@
             <input type="text" id="bitcoinAddress" inputmode="text" autocomplete="off" maxlength="90" placeholder="bc1… o dirección Bitcoin" />
           </label>
           <button type="button" class="ghost" id="copyBitcoinAddressBtn">Copiar dirección</button>
-          <p class="wallet-note">La app no genera ni guarda claves privadas y no puede consultar el saldo. Comprueba la dirección y su checksum en tu wallet externo. Guarda y recupera las claves desde ese wallet; la dirección se comparte en tus anuncios.</p>
+          <p class="wallet-note">La dirección indicada por el usuario se comunicará al comprador. El pago se debe tramitar con una wallet de terceros fuera de esta aplicación. Es obligatorio indicar una dirección válida para poder vender.</p>
         </div>
         <button id="saveProfileBtn" class="primary">Guardar perfil y conectar</button>
         <aside class="privacy-notice" aria-labelledby="privacyNoticeTitle">
@@ -250,9 +252,9 @@
 
   <script src="monedero.js?v=20261130-01"></script>
   <script src="relay.js?v=20261129-08"></script>
-  <script src="store.js?v=20261129-04"></script>
-  <script src="replication.js?v=20261129-04"></script>
-  <script src="app.js?v=20261130-01"></script>
+  <script src="store.js?v=20261130-06"></script>
+  <script src="replication.js?v=20261130-05"></script>
+  <script src="app.js?v=20261130-03"></script>
   <script src="pwa.js?v=20261129-01"></script>
 </body>
 </html>

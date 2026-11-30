@@ -6,7 +6,8 @@
 
 - Catálogo con búsqueda y filtros por categoría, ciudad y precio.
 - Publicación, edición y eliminación de anuncios con precio, descripción e imagen.
-- Documento PDF o ZIP privado por anuncio; se entrega al comprador tras cerrar la venta.
+- Los anuncios caducan automáticamente a los 7 días en cada cliente y el borrado se replica entre peers.
+- Documento PDF, ZIP, MD o TXT privado por anuncio; se entrega al comprador tras cerrar la venta.
 - Perfil local con nombre, ciudad y avatar.
 - Dirección de recepción Bitcoin para wallets externos y solicitudes de pago BIP21 con cotización orientativa EUR/BTC.
 - Ofertas, seguimiento de compraventas, valoraciones y chat asociado a una compraventa cerrada.
@@ -43,7 +44,7 @@ Al descubrir un peer y cada 10 minutos, `replication.js` publica una instantáne
 
 Las fotos seleccionadas se reescalan y convierten a WebP en el navegador: anuncios hasta 1280 px/768 KiB y avatares hasta 384 px/192 KiB (archivo de entrada máximo 5 MiB). Las instantáneas se dividen en fragmentos de 16 KiB, se agrupan en lotes y están limitadas a 64 MiB por transferencia. Los tratos y mensajes de chat se filtran por el ID declarado del peer y su participación; ese ID no está vinculado a una identidad verificada. El catálogo y las valoraciones se difunden a los peers activos. Al volver un peer, la sincronización entre las réplicas recupera sus datos; los mensajes ya encolados solo viven en RAM y caducan en 15 minutos.
 
-Cada anuncio puede tener un PDF o ZIP de hasta 10 MiB. El archivo queda en IndexedDB del vendedor, no aparece en el catálogo ni en snapshots públicos. Cuando el trato pasa a `closed`, el vendedor lo incluye únicamente en la sincronización dirigida a ese comprador; el comprador lo guarda en su IndexedDB y lo puede descargar desde Compraventas cerradas. El archivo pasa en texto claro por el relay durante la entrega y no debe contener información que requiera confidencialidad frente al servidor.
+Cada anuncio puede tener un PDF, ZIP, MD o TXT de hasta 10 MiB. El archivo queda en IndexedDB del vendedor, no aparece en el catálogo ni en snapshots públicos. Cuando el trato pasa a `closed`, el vendedor lo incluye únicamente en la sincronización dirigida a ese comprador; el comprador lo guarda en su IndexedDB y lo puede descargar desde Compraventas cerradas. El archivo pasa en texto claro por el relay durante la entrega y no debe contener información que requiera confidencialidad frente al servidor.
 
 ## Ejecución
 
