@@ -255,4 +255,6 @@ button.primary:hover { filter: brightness(1.08); }
 .bitcoin-payment-dialog { display: flex; flex-direction: column; gap: 8px; }
 .bitcoin-payment-dialog h3, .bitcoin-payment-dialog p { margin: 4px 0; }
 .bitcoin-pay-link { display: inline-block; align-self: flex-start; text-decoration: none; }
+.bitcoin-payment-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.wallet-launch-status { min-height: 1.5em; color: #9a4e24; font-size: 13px; line-height: 1.5; }
 .bitcoin-payment-dialog button:disabled { opacity: .55; cursor: not-allowed; }

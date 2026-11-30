@@ -606,17 +606,66 @@
         <p class="wallet-note">Cotización orientativa EUR/BTC de CoinGecko, consultada ${new Date(quote.fetchedAt).toLocaleString('es-ES')}. La comisión de red del wallet externo puede ser adicional.</p>
         <p class="wallet-address"><strong>Destino:</strong> ${escapeHtml(sellerAddress)}</p>
         <a class="primary bitcoin-pay-link" href="${escapeHtml(paymentUri)}">Abrir wallet externo y pagar</a>
+        <p class="wallet-note">Si no se abre ninguna app, puede que no tengas un wallet asociado a enlaces Bitcoin. Copia estos datos y abre tu wallet manualmente:</p>
+        <div class="bitcoin-payment-tools">
+          <button type="button" class="ghost" id="copyPaymentAddress">Copiar dirección</button>
+          <button type="button" class="ghost" id="copyPaymentAmount">Copiar importe BTC</button>
+        </div>
+        <p class="wallet-launch-status" id="walletLaunchStatus" role="status" aria-live="polite"></p>
         <p class="wallet-note">rummage no puede verificar la transacción. Revisa la dirección y el importe en tu wallet antes de firmar.</p>
         <button type="button" class="ghost" id="confirmBitcoinPayment" disabled>He enviado el pago, cerrar compraventa</button>
       </div>`;
     document.body.appendChild(dialog);
 
-    const close = () => dialog.remove();
+    let launchTimer = null;
+    let launchAttempted = false;
+    let walletHandoffObserved = false;
+    const launchStatus = dialog.querySelector('#walletLaunchStatus');
+    const confirmButton = dialog.querySelector('#confirmBitcoinPayment');
+    const close = () => {
+      clearTimeout(launchTimer);
+      document.removeEventListener('visibilitychange', handleWalletVisibility);
+      dialog.remove();
+    };
     dialog.querySelector('.close-btn').addEventListener('click', close);
     dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+    const handleWalletVisibility = () => {
+      if (!launchAttempted) return;
+      if (document.hidden) {
+        walletHandoffObserved = true;
+        clearTimeout(launchTimer);
+        launchStatus.textContent = 'El navegador pasó a segundo plano. Comprueba que tu wallet se haya abierto; esto no confirma el pago.';
+      } else if (walletHandoffObserved) {
+        launchStatus.textContent = 'Has vuelto al navegador. Verifica en tu wallet si el pago se envió antes de cerrar el trato.';
+      }
+    };
+    document.addEventListener('visibilitychange', handleWalletVisibility);
+
     const paymentLink = dialog.querySelector('.bitcoin-pay-link');
-    const confirmButton = dialog.querySelector('#confirmBitcoinPayment');
-    paymentLink.addEventListener('click', () => { confirmButton.disabled = false; });
+    paymentLink.addEventListener('click', () => {
+      launchAttempted = true;
+      confirmButton.disabled = false;
+      launchStatus.textContent = 'Intentando abrir el wallet externo…';
+      clearTimeout(launchTimer);
+      launchTimer = setTimeout(() => {
+        if (!document.hidden) {
+          launchStatus.textContent = 'No se detectó un cambio a otra app. Puede no haber un wallet asociado. El navegador no permite confirmar con certeza si el enlace se abrió; usa los datos copiados si no ves tu wallet.';
+        }
+      }, 1800);
+    });
+    const copyPaymentValue = async (value, label) => {
+      confirmButton.disabled = false;
+      try {
+        await navigator.clipboard.writeText(value);
+        launchStatus.textContent = `${label} copiado. Abre tu wallet manualmente y verifica los datos antes de pagar.`;
+      } catch {
+        launchStatus.textContent = 'No se pudo copiar automáticamente. Selecciona y copia los datos mostrados en este diálogo.';
+      }
+    };
+    dialog.querySelector('#copyPaymentAddress').addEventListener('click', () =>
+      copyPaymentValue(sellerAddress, 'Dirección Bitcoin'));
+    dialog.querySelector('#copyPaymentAmount').addEventListener('click', () =>
+      copyPaymentValue(btcAmount, 'Importe BTC'));
     confirmButton.addEventListener('click', async () => {
       confirmButton.disabled = true;
       const latestDeal = (await Store.getDeals()).find(item => item.id === deal.id);
