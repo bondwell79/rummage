@@ -275,7 +275,7 @@
         buyerAvatar: buyerProfile.avatar || '',
         buyerCity: buyerProfile.city || '',
         status: 'pending',
-      });
+      }, { text: message });
       close();
       toast('Oferta enviada. El vendedor lo revisará.');
       renderDeals();

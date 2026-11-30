@@ -267,10 +267,22 @@ const Store = (() => {
   async function getReviews() { return getMany('reviews'); }
 
   /* ---- Ofertas / tratos ---- */
-  async function addDeal(deal) {
+  async function addDeal(deal, initialChatMessage = null) {
     const timestamp = Date.now();
     const d = { ...deal, id: deal.id || createId(), timestamp, updatedAt: timestamp, revision: 0 };
     await put('deals', d);
+    const text = typeof initialChatMessage?.text === 'string' ? initialChatMessage.text.trim() : '';
+    if (text && canChatOnDeal(d)) {
+      await put('messages', {
+        ...initialChatMessage,
+        dealId: d.id,
+        senderId: d.buyerId,
+        senderName: d.buyerName || 'Usuario',
+        text,
+        id: createId(),
+        timestamp,
+      });
+    }
     broadcast();
     return d;
   }
