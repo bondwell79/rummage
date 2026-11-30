@@ -102,6 +102,82 @@ const P2P = (() => {
     await Promise.all(Array.from(knownPeers, peerId => sendToPeer(peerId, message)));
   }
 
+  async function verifyBitcoinPayment({ txid, address, satoshis, minConfirmations = 1, notBefore }) {
+    if (!relay) throw new Error('Conecta con el relay para verificar el pago.');
+    const result = await request('/api/bitcoin/verify', {
+      method: 'POST',
+      headers: { 'X-Peer-Id': localId },
+      body: { txid, address, satoshis, minConfirmations, notBefore },
+    });
+    if (typeof result?.valid !== 'boolean' || !Number.isInteger(result.confirmations) ||
+        !Number.isSafeInteger(result.receivedSatoshis)) {
+      throw new Error('El relay devolvió una verificación no válida.');
+    }
+    return result;
+  }
+
+  async function verifyIncomingDealClosures(remoteData, from) {
+    if (!Array.isArray(remoteData.deals)) return { data: remoteData, verifiedClosedDealIds: new Set() };
+    const localDeals = await Store.getDeals();
+    const verifiedClosedDealIds = new Set();
+    const usedPaymentTxids = new Set(localDeals
+      .filter(deal => deal.sellerId === localId && deal.status === 'closed' && deal.paymentTxid)
+      .map(deal => deal.paymentTxid.toLowerCase()));
+    const deals = [];
+    for (const remoteDeal of remoteData.deals) {
+      if (!remoteDeal || typeof remoteDeal !== 'object' || typeof remoteDeal.id !== 'string') continue;
+      if (remoteDeal?.status !== 'closed') {
+        deals.push(remoteDeal);
+        continue;
+      }
+      const existing = localDeals.find(deal => deal.id === remoteDeal.id);
+      if (!existing || existing.status === 'closed' || from === existing.sellerId) {
+        deals.push(remoteDeal);
+        continue;
+      }
+      const buyerIds = [existing.buyerId, existing.buyerPeerId].filter(Boolean);
+      if (existing.sellerId !== localId || existing.status !== 'accepted' || !buyerIds.includes(from)) {
+        deals.push(remoteDeal);
+        continue;
+      }
+      const immutableTerms = [
+        'sellerId', 'buyerId', 'buyerPeerId', 'productId', 'price', 'offerAmount',
+        'sellerBitcoinAddress', 'paymentAddress', 'paymentSatoshis', 'paymentQuoteFetchedAt', 'paymentAcceptedAt',
+      ];
+      if (immutableTerms.some(key => remoteDeal[key] !== existing[key])) continue;
+      const address = existing.paymentAddress;
+      const satoshis = existing.paymentSatoshis;
+      const acceptedAt = existing.paymentAcceptedAt;
+      if (!Monedero.isBitcoinAddress(address) || !Number.isSafeInteger(satoshis) || satoshis <= 0 ||
+          !Number.isSafeInteger(acceptedAt) || acceptedAt <= 0 ||
+          typeof remoteDeal.paymentTxid !== 'string' || !/^[a-f0-9]{64}$/i.test(remoteDeal.paymentTxid)) {
+        continue;
+      }
+      const txid = remoteDeal.paymentTxid.toLowerCase();
+      if (usedPaymentTxids.has(txid)) continue;
+      const verification = await verifyBitcoinPayment({
+        txid,
+        address,
+        satoshis,
+        minConfirmations: 1,
+        notBefore: Math.floor(acceptedAt / 1000),
+      });
+      if (!verification.valid) continue;
+      usedPaymentTxids.add(txid);
+      verifiedClosedDealIds.add(remoteDeal.id);
+      deals.push({
+        ...remoteDeal,
+        paymentTxid: txid,
+        paymentAddress: address,
+        paymentSatoshis: satoshis,
+        paymentConfirmations: verification.confirmations,
+        paymentConfirmationMethod: 'relay-verified',
+        paymentConfirmedAt: Date.now(),
+      });
+    }
+    return { data: { ...remoteData, deals }, verifiedClosedDealIds };
+  }
+
   async function processMessage({ from, message, id }) {
     const acknowledgements = from && id ? [{ from, id }] : [];
     if (!from || from === localId || !message || typeof message !== 'object') return acknowledgements;
@@ -149,7 +225,12 @@ const P2P = (() => {
     } else if (message.type === 'deal-message' && message.message) {
       await Store.merge({ messages: [message.message] }, from);
     } else if (message.type === 'sync' && message.data && typeof message.data === 'object') {
-      if (await Store.merge(message.data, from)) {
+      const { data, verifiedClosedDealIds } = await verifyIncomingDealClosures(message.data, from);
+      if (await Store.merge(data, from, { verifiedClosedDealIds })) {
+        for (const dealId of verifiedClosedDealIds) {
+          const deal = (await Store.getDeals()).find(item => item.id === dealId);
+          if (deal?.productId) await Store.deleteProduct(deal.productId);
+        }
         await Replication.peerConnected(from);
       }
     }
@@ -275,6 +356,7 @@ const P2P = (() => {
     sendAll,
     sendToPeer,
     connectedPeerIds,
+    verifyBitcoinPayment,
     get localId() { return localId; },
   };
 })();

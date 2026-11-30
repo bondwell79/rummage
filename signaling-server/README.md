@@ -23,7 +23,16 @@ Escucha por defecto en `0.0.0.0:8787`. Se puede cambiar el puerto con `PORT`. No
 | `POST /api/messages` | Encolar hasta 4 mensajes para un destinatario (requiere `X-Peer-Token`) |
 | `POST /api/peer/:peerId/ack` | Confirmar hasta 100 mensajes procesados (requiere `X-Peer-Token`) |
 | `DELETE /api/peer/:peerId` | Retirar presencia (requiere `X-Peer-Token`) |
+| `POST /api/bitcoin/verify` | Verificar en mempool.space un `txid`, `address`, `satoshis`, `minConfirmations` y `notBefore` (requiere `X-Peer-Id` y `X-Peer-Token`); no persiste datos |
 | `GET /health` | Estado básico, peers y cantidad de mensajes en cola |
+
+Ejemplo de cuerpo para `POST /api/bitcoin/verify`:
+
+```json
+{"txid":"<64 caracteres hexadecimales>","address":"<dirección Bitcoin>","satoshis":10000,"minConfirmations":1,"notBefore":1700000000}
+```
+
+La respuesta incluye `valid`, `confirmations` y `receivedSatoshis`. `notBefore` es una marca Unix en segundos; la transacción debe haberse confirmado en un bloque con esa hora o posterior. La ruta consulta mempool.space por HTTPS; devuelve `502` si el explorador no está disponible. Es una verificación stateless: no conoce ni certifica el trato, ni impide por sí sola reutilizar un `txid` en varios tratos. El vendedor debe verificar con sus propios términos aceptados y no confiar en el resultado que le envíe el comprador.
 
 Los mensajes individuales tienen un límite de 128 KiB y 20.000 nodos JSON. Cada cola admite hasta 10.000 mensajes o 192 MiB estimados; el límite agregado es de 20.000 mensajes y 256 MiB estimados. El proceso limita a 512 MiB la memoria comprometida mediante Windows Job Object; en Linux usa `RLIMIT_AS` y en producción debe complementarse con `MemoryMax=512M` de systemd/cgroup para limitar RSS. También limita solicitudes a 512 KiB, peers activos a 1.000, concurrencia a 8 y timeout de socket a 10 segundos.
 

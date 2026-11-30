@@ -407,7 +407,7 @@ const Store = (() => {
   }
 
   /* ---- Fusionar datos recibidos de otro peer (gossip/torrent) ---- */
-  async function merge(remoteData, peerId = '') {
+  async function merge(remoteData, peerId = '', { verifiedClosedDealIds = new Set() } = {}) {
     const local = await snapshot();
     local.messages = await getMany('messages');
     let changed = false;
@@ -427,6 +427,26 @@ const Store = (() => {
     }
     for (const d of remoteData.deals || []) {
       const existing = local.deals.find(x => x.id === d.id);
+      if (!existing && peerId) {
+        const incomingOffer = d.status === 'pending' && d.sellerId === P2P.localId &&
+          [d.buyerId, d.buyerPeerId].includes(peerId);
+        const sellerSnapshot = d.sellerId === peerId && [d.buyerId, d.buyerPeerId].includes(P2P.localId);
+        if (!incomingOffer && !sellerSnapshot) continue;
+      }
+      if (existing && peerId) {
+        const senderIsBuyer = [existing.buyerId, existing.buyerPeerId].includes(peerId);
+        const immutableTerms = [
+          'sellerId', 'buyerId', 'buyerPeerId', 'productId', 'price', 'offerAmount',
+          'sellerBitcoinAddress', 'paymentAddress', 'paymentSatoshis', 'paymentQuoteFetchedAt', 'paymentAcceptedAt',
+        ];
+        if (senderIsBuyer && immutableTerms.some(key => d[key] !== existing[key])) continue;
+        if (senderIsBuyer && existing.status === 'closed' &&
+            ['paymentTxid', 'paymentConfirmations', 'paymentConfirmationMethod', 'paymentConfirmedAt', 'closedAt']
+              .some(key => d[key] !== existing[key])) continue;
+        if (['accepted', 'rejected'].includes(d.status) && d.status !== existing.status && peerId !== existing.sellerId) continue;
+        if (d.status === 'closed' && existing.status !== 'closed' &&
+            peerId !== existing.sellerId && !verifiedClosedDealIds.has(d.id)) continue;
+      }
       if (!existing) {
         await put('deals', d);
         dealChanges.added.push(d);

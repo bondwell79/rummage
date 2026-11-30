@@ -371,7 +371,9 @@
       }[d.status] || d.status;
       const paymentConfirmationText = d.paymentConfirmationMethod === 'seller-manual'
         ? 'Cobro confirmado manualmente por el vendedor (otro medio)'
-        : d.paymentTxid ? 'Pago Bitcoin confirmado en la cadena' : '';
+        : d.paymentConfirmationMethod === 'relay-verified'
+          ? 'Pago Bitcoin verificado por el relay'
+          : d.paymentTxid ? 'Pago detectado; verificación del vendedor pendiente' : '';
       return `
         <div class="card">
           <strong>${escapeHtml(d.productTitle)}</strong> — ${formatPrice(d.price)}
@@ -414,7 +416,9 @@
       const attachment = buyerDocuments.get(deal.id);
       const paymentConfirmationText = deal.paymentConfirmationMethod === 'seller-manual'
         ? 'Cobro confirmado manualmente por el vendedor (otro medio)'
-        : deal.paymentTxid ? 'Pago Bitcoin confirmado en la cadena' : '';
+        : deal.paymentConfirmationMethod === 'relay-verified'
+          ? 'Pago Bitcoin verificado por el relay'
+          : deal.paymentTxid ? 'Pago detectado; verificación del vendedor pendiente' : '';
       return `
         <div class="card closed-deal">
           <img class="closed-deal-image" src="${escapeHtml(safeImageSrc(product?.image) || placeholderImg())}" alt="${escapeHtml(deal.productTitle || 'Producto')}" />
@@ -562,7 +566,10 @@
     } else if (role === 'sent' && deal.status === 'pending') {
       actions = '<span class="hint">Esperando respuesta del vendedor...</span>';
     } else if (role === 'sent' && deal.status === 'accepted') {
-      actions = `<button data-act="buy" data-id="${escapeHtml(deal.id)}" class="primary">Realizar el pago</button>`;
+      actions = Number.isSafeInteger(deal.paymentSatoshis) && deal.paymentSatoshis > 0 &&
+        Monedero.isBitcoinAddress(deal.paymentAddress || deal.sellerBitcoinAddress)
+        ? `<button data-act="buy" data-id="${escapeHtml(deal.id)}" class="primary">Realizar el pago</button>`
+        : '<span class="hint">Coordina el pago con el vendedor.</span>';
     } else if (role === 'received' && deal.status === 'accepted') {
       actions = `<button data-act="confirm-receipt" data-id="${escapeHtml(deal.id)}" class="primary">Confirmar el cobro</button>`;
     }
@@ -577,7 +584,7 @@
   }
 
   async function openBitcoinPaymentDialog(deal) {
-    const sellerAddress = deal.sellerBitcoinAddress || '';
+    const sellerAddress = deal.paymentAddress || deal.sellerBitcoinAddress || '';
     if (!Monedero.isBitcoinAddress(sellerAddress)) {
       toast('El vendedor no ha configurado una dirección Bitcoin con formato reconocido.', true);
       return;
@@ -655,8 +662,8 @@
           <button type="button" class="ghost" id="copyPaymentAmount">Copiar importe BTC</button>
         </div>
         <p class="wallet-launch-status" id="walletLaunchStatus" role="status" aria-live="polite"></p>
-        <p class="wallet-note">Mantén esta ventana abierta. La aplicación comprobará que una transacción nueva envíe al menos el importe acordado a esta dirección y esperará una confirmación en la cadena.</p>
-        <p class="wallet-note">La consulta se hace al explorador público mempool.space. El explorador puede ver la dirección consultada y la IP del dispositivo.</p>
+        <p class="wallet-note">Mantén esta ventana abierta para actualizar tu copia cuando detecte el pago. El navegador del vendedor comprobará por separado la transacción, dirección, importe y confirmación antes de aceptar el cierre.</p>
+        <p class="wallet-note">Tu navegador consulta mempool.space; al verificar el cierre, el relay también consulta ese explorador. Ambos pueden ver la dirección Bitcoin y la IP del dispositivo que hace la consulta.</p>
         <p class="wallet-launch-status" id="paymentVerificationStatus" role="status" aria-live="polite">Conectando con el explorador Bitcoin…</p>
       </div>`;
     document.body.appendChild(dialog);
@@ -848,8 +855,38 @@
       if (!window.confirm('¿Eliminar este trato para ambas partes?')) return;
       const cancelled = await Store.updateDeal(id, { status: 'cancelled' });
       toast(cancelled ? 'Trato eliminado.' : 'No se pudo eliminar el trato.', !cancelled);
-    } else if (act === 'accept') await Store.updateDeal(id, { status: 'accepted' });
-    else if (act === 'reject') await Store.updateDeal(id, { status: 'rejected' });
+    } else if (act === 'accept') {
+      const deal = (await Store.getDeals()).find(item =>
+        item.id === id && item.sellerId === P2P.localId && item.status === 'pending');
+      if (!deal) {
+        toast('La oferta ya no está disponible para aceptar.', true);
+        await renderDeals();
+        return;
+      }
+      const acceptedTerms = { status: 'accepted' };
+      if (Monedero.isBitcoinAddress(deal.sellerBitcoinAddress)) {
+        try {
+          const quote = await Monedero.quoteSatoshis(Number(deal.offerAmount));
+          acceptedTerms.paymentAddress = deal.sellerBitcoinAddress;
+          acceptedTerms.paymentSatoshis = quote.satoshis;
+          acceptedTerms.paymentQuoteFetchedAt = quote.fetchedAt;
+          acceptedTerms.paymentAcceptedAt = Date.now();
+        } catch (error) {
+          toast(error.message || 'No se pudo fijar el importe Bitcoin del trato.', true);
+          return;
+        }
+      }
+      const latestDeal = (await Store.getDeals()).find(item => item.id === id);
+      if (!latestDeal || latestDeal.sellerId !== P2P.localId || latestDeal.status !== 'pending' ||
+          latestDeal.offerAmount !== deal.offerAmount ||
+          latestDeal.sellerBitcoinAddress !== deal.sellerBitcoinAddress) {
+        toast('La oferta cambió mientras se preparaba la aceptación. Actualiza los tratos e inténtalo de nuevo.', true);
+        await renderDeals();
+        return;
+      }
+      const accepted = await Store.updateDeal(id, acceptedTerms);
+      if (!accepted) toast('No se pudo aceptar la oferta.', true);
+    } else if (act === 'reject') await Store.updateDeal(id, { status: 'rejected' });
     else if (act === 'confirm-receipt') {
       const deal = (await Store.getDeals()).find(item =>
         item.id === id && item.sellerId === P2P.localId && item.status === 'accepted');

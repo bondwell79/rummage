@@ -7,6 +7,8 @@ import secrets
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -33,6 +35,10 @@ MESSAGE_OVERHEAD_BYTES = 1_024
 PEER_ID_RE = re.compile(r"^[a-f0-9]{24}$", re.IGNORECASE)
 TOKEN_RE = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 MESSAGE_ID_RE = re.compile(r"^[a-zA-Z0-9._:-]{1,128}$")
+BITCOIN_TXID_RE = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
+BITCOIN_ADDRESS_RE = re.compile(r"^(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{11,71})$")
+MAX_SATOSHIS = 21_000_000 * 100_000_000
+MAX_BITCOIN_API_RESPONSE_BYTES = 2 * 1024 * 1024
 
 peers = {}  # Active presence only.
 queues = {}  # Recipient -> pending in-memory message records.
@@ -170,6 +176,82 @@ def clean_expired():
             queued_message_count = sum(len(queue) for queue in queues.values())
 
 
+def fetch_mempool_json(path):
+    request = urllib.request.Request(
+        f"https://mempool.space/api{path}",
+        headers={"Accept": "application/json", "User-Agent": "rummage-relay/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        raw = response.read(MAX_BITCOIN_API_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_BITCOIN_API_RESPONSE_BYTES:
+        raise ValueError("respuesta del explorador demasiado grande")
+    return json.loads(raw.decode("utf-8"))
+
+
+def fetch_mempool_text(path):
+    request = urllib.request.Request(
+        f"https://mempool.space/api{path}",
+        headers={"Accept": "text/plain", "User-Agent": "rummage-relay/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        raw = response.read(64)
+    return raw.decode("ascii").strip()
+
+
+def verify_bitcoin_payment(txid, address, satoshis, min_confirmations, not_before, fetch_json=None, fetch_text=None):
+    fetch_json = fetch_json or fetch_mempool_json
+    fetch_text = fetch_text or fetch_mempool_text
+    try:
+        transaction = fetch_json(f"/tx/{txid.lower()}")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            error.close()
+            return {"valid": False, "confirmations": 0, "receivedSatoshis": 0}
+        raise
+
+    if not isinstance(transaction, dict):
+        raise ValueError("respuesta de transacción no válida")
+    reported_txid = transaction.get("txid")
+    if (not isinstance(reported_txid, str) or reported_txid.lower() != txid.lower() or
+            not isinstance(transaction.get("status"), dict)):
+        raise ValueError("respuesta de transacción no válida")
+    status = transaction["status"]
+    block_height = status.get("block_height")
+    if status.get("confirmed") is not True or type(block_height) is not int or block_height < 0:
+        return {"valid": False, "confirmations": 0, "receivedSatoshis": 0}
+    block_time = status.get("block_time")
+    if type(block_time) is not int or block_time < not_before:
+        return {"valid": False, "confirmations": 0, "receivedSatoshis": 0}
+
+    try:
+        tip_height = int(fetch_text("/blocks/tip/height"))
+    except (TypeError, ValueError) as error:
+        raise ValueError("altura de bloque no válida") from error
+    if tip_height < 0:
+        raise ValueError("altura de bloque no válida")
+    confirmations = max(0, tip_height - block_height + 1)
+
+    outputs = transaction.get("vout")
+    if not isinstance(outputs, list):
+        raise ValueError("salidas de transacción no válidas")
+    received_satoshis = 0
+    for output in outputs:
+        if not isinstance(output, dict) or output.get("scriptpubkey_address") != address:
+            continue
+        value = output.get("value")
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError("importe de salida no válido")
+        received_satoshis += value
+        if received_satoshis > MAX_SATOSHIS:
+            raise ValueError("importe recibido superior al máximo de Bitcoin")
+
+    return {
+        "valid": confirmations >= min_confirmations and received_satoshis >= satoshis,
+        "confirmations": confirmations,
+        "receivedSatoshis": received_satoshis,
+    }
+
+
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
@@ -208,7 +290,7 @@ class RelayHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Peer-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Peer-Id, X-Peer-Token")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         try:
@@ -299,6 +381,32 @@ class RelayHandler(BaseHTTPRequestHandler):
         body = self._read_json()
         if body is None or not isinstance(body, dict):
             return self._send(400, {"error": "JSON no válido o solicitud demasiado grande"})
+
+        if path == "/api/bitcoin/verify":
+            peer_id = self.headers.get("X-Peer-Id", "").lower()
+            with lock:
+                if not PEER_ID_RE.fullmatch(peer_id) or not self._authorized(peer_id):
+                    return self._send(403, {"error": "peer no autorizado"})
+                peers[peer_id]["lastSeen"] = time.time()
+            txid = body.get("txid")
+            address = body.get("address")
+            satoshis = body.get("satoshis")
+            min_confirmations = body.get("minConfirmations")
+            not_before = body.get("notBefore")
+            if (not isinstance(txid, str) or not BITCOIN_TXID_RE.fullmatch(txid) or
+                    not isinstance(address, str) or not BITCOIN_ADDRESS_RE.fullmatch(address) or
+                    not isinstance(satoshis, int) or isinstance(satoshis, bool) or
+                    not 1 <= satoshis <= MAX_SATOSHIS or
+                    not isinstance(min_confirmations, int) or isinstance(min_confirmations, bool) or
+                    not 1 <= min_confirmations <= 1000 or
+                    not isinstance(not_before, int) or isinstance(not_before, bool) or
+                    not 0 <= not_before <= int(time.time()) + 60):
+                return self._send(400, {"error": "parámetros de verificación no válidos"})
+            try:
+                result = verify_bitcoin_payment(txid, address, satoshis, min_confirmations, not_before)
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+                return self._send(502, {"error": "no se pudo verificar con el explorador Bitcoin"})
+            return self._send(200, result)
 
         if path == "/api/peer":
             peer_id, token = body.get("peerId", ""), body.get("token", "")
