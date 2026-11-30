@@ -293,8 +293,12 @@ const Store = (() => {
       .sort((a, b) => a.timestamp - b.timestamp);
   }
 
+  function canChatOnDeal(deal) {
+    return ['pending', 'accepted'].includes(deal?.status);
+  }
+
   async function addDealMessage(message) {
-    const deal = (await getDeals()).find(item => item.id === message.dealId && item.status === 'closed');
+    const deal = (await getDeals()).find(item => item.id === message.dealId && canChatOnDeal(item));
     if (!deal) return false;
     const entry = { ...message, id: message.id || createId(), timestamp: Date.now() };
     await put('messages', entry);
@@ -379,7 +383,7 @@ const Store = (() => {
       ? allDeals.filter(deal => [deal.sellerId, deal.buyerId, deal.buyerPeerId].includes(peerId))
       : allDeals;
     const sharedDealIds = new Set(deals
-      .filter(deal => deal.status === 'closed' &&
+      .filter(deal => canChatOnDeal(deal) &&
         [deal.sellerId, deal.buyerId, deal.buyerPeerId].includes(peerId))
       .map(deal => deal.id));
     return {
@@ -426,7 +430,7 @@ const Store = (() => {
     for (const message of remoteData.messages || []) {
       const deal = (remoteData.deals || []).find(item => item.id === message.dealId) ||
         local.deals.find(item => item.id === message.dealId);
-      if (!peerId || !deal || deal.status !== 'closed' || message.senderId !== peerId ||
+      if (!peerId || !deal || !canChatOnDeal(deal) || message.senderId !== peerId ||
           ![deal.sellerId, deal.buyerId, deal.buyerPeerId].includes(peerId)) continue;
       if (!messageIds.has(message.id)) {
         await put('messages', message);

@@ -1,13 +1,13 @@
-const CACHE_NAME = "rummage-shell-v9";
+const CACHE_NAME = "rummage-shell-v10";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=20261130-01",
+  "./styles.css?v=20261130-02",
   "./monedero.js?v=20261130-02",
   "./relay.js?v=20261129-08",
-  "./store.js?v=20261130-06",
+  "./store.js?v=20261130-07",
   "./replication.js?v=20261130-05",
-  "./app.js?v=20261130-05",
+  "./app.js?v=20261130-06",
   "./pwa.js?v=20261129-01",
   "./manifest.webmanifest",
   "./icon.svg",

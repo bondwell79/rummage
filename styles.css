@@ -73,6 +73,7 @@ body {
 .tab:hover { color: var(--text); border-color: var(--accent); }
 .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 .offer-badge { display: inline-flex; min-width: 20px; height: 20px; align-items: center; justify-content: center; margin-left: 4px; padding: 0 5px; border-radius: 10px; background: #d94d38; color: #fff; font-size: 11px; font-weight: 700; }
+.offer-badge.unread-badge { background: var(--ok); }
 .offer-badge[hidden] { display: none; }
 
 /* Main */
@@ -181,9 +182,7 @@ button.primary:hover { filter: brightness(1.08); }
 .closed-deal { display: flex; width: 100%; align-items: center; gap: 16px; color: var(--text); text-align: left; }
 .closed-deal-image { width: 76px; height: 76px; flex: 0 0 76px; object-fit: cover; border-radius: 10px; background: var(--panel); }
 .closed-deal-info { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.closed-deal-unread { align-self: flex-start; padding: 3px 8px; border-radius: 12px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
 .closed-deal-price { color: var(--accent); font-weight: 700; white-space: nowrap; }
-.closed-deal-open { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .closed-deal-actions { display: flex; align-items: center; gap: 8px; }
 .chat-card { max-width: 680px; }
 .chat-counterpart { margin-top: -8px; }

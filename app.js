@@ -316,11 +316,11 @@
     return Array.isArray(messageIds) ? messageIds.length : 0;
   }
 
-  function updateClosedDealsBadge(deals) {
+  function updateDealsUnreadBadge(deals) {
     const total = deals
       ? deals.reduce((count, deal) => count + unreadCountForDeal(deal.id), 0)
       : Object.values(unreadChatMessages).reduce((count, ids) => count + (Array.isArray(ids) ? ids.length : 0), 0);
-    const badge = $('#closedDealsBadge');
+    const badge = $('#dealsUnreadBadge');
     badge.textContent = String(total);
     badge.hidden = total === 0;
   }
@@ -329,13 +329,25 @@
     if (!unreadChatMessages[dealId]) return;
     delete unreadChatMessages[dealId];
     localStorage.setItem(UNREAD_CHAT_MESSAGES_KEY, JSON.stringify(unreadChatMessages));
-    updateClosedDealsBadge();
+    updateDealsUnreadBadge();
   }
 
   async function renderDeals() {
     const [allDeals, products] = await Promise.all([Store.getDeals(), Store.getProducts()]);
     updateDealsBadge(allDeals);
     const deals = allDeals.filter(deal => deal.status !== 'cancelled' && dealRole(deal));
+    const chatDealIds = new Set(deals
+      .filter(deal => ['pending', 'accepted'].includes(deal.status))
+      .map(deal => deal.id));
+    let unreadChanged = false;
+    for (const dealId of Object.keys(unreadChatMessages)) {
+      if (!chatDealIds.has(dealId)) {
+        delete unreadChatMessages[dealId];
+        unreadChanged = true;
+      }
+    }
+    if (unreadChanged) localStorage.setItem(UNREAD_CHAT_MESSAGES_KEY, JSON.stringify(unreadChatMessages));
+    updateDealsUnreadBadge(deals.filter(deal => chatDealIds.has(deal.id)));
     const el = $('#dealsList');
     if (!deals.length) {
       el.innerHTML = '<p class="hint">Aún no tienes ofertas ni tratos.</p>';
@@ -367,7 +379,7 @@
           <div class="meta">Oferta: <strong style="color:var(--accent)">${formatPrice(d.offerAmount)}</strong> · ${escapeHtml(statusText)}</div>
           ${paymentConfirmationText ? `<p class="hint">${escapeHtml(paymentConfirmationText)}</p>` : ''}
           <p style="white-space:pre-wrap">${escapeHtml(d.message || '')}</p>
-          ${renderDealActions(d, role)}
+          ${renderDealActions(d, role, unreadCountForDeal(d.id))}
         </div>
       `;
     }).join('');
@@ -378,16 +390,6 @@
     const deals = allDeals
       .filter(deal => deal.status === 'closed' && dealRole(deal))
       .sort((a, b) => (b.closedAt || b.updatedAt || b.timestamp) - (a.closedAt || a.updatedAt || a.timestamp));
-    const visibleDealIds = new Set(deals.map(deal => deal.id));
-    let unreadChanged = false;
-    for (const dealId of Object.keys(unreadChatMessages)) {
-      if (!visibleDealIds.has(dealId)) {
-        delete unreadChatMessages[dealId];
-        unreadChanged = true;
-      }
-    }
-    if (unreadChanged) localStorage.setItem(UNREAD_CHAT_MESSAGES_KEY, JSON.stringify(unreadChatMessages));
-    updateClosedDealsBadge(deals);
     const buyerDocuments = new Map();
     for (const deal of deals) {
       if (!isCurrentBuyer(deal)) continue;
@@ -409,7 +411,6 @@
             avatar: deal.sellerAvatar || product?.authorAvatar,
             city: deal.sellerCity || product?.authorCity,
           };
-      const unreadCount = unreadCountForDeal(deal.id);
       const attachment = buyerDocuments.get(deal.id);
       const paymentConfirmationText = deal.paymentConfirmationMethod === 'seller-manual'
         ? 'Cobro confirmado manualmente por el vendedor (otro medio)'
@@ -418,14 +419,12 @@
         <div class="card closed-deal">
           <img class="closed-deal-image" src="${escapeHtml(safeImageSrc(product?.image) || placeholderImg())}" alt="${escapeHtml(deal.productTitle || 'Producto')}" />
           <div class="closed-deal-info"><strong>${escapeHtml(deal.productTitle || 'Producto')}</strong>
-            ${unreadCount ? `<span class="closed-deal-unread">${unreadCount} mensaje${unreadCount === 1 ? '' : 's'} nuevo${unreadCount === 1 ? '' : 's'}</span>` : ''}
             ${renderDealParticipant(participant.name, participant.avatar, participant.city)}
             ${paymentConfirmationText ? `<span class="hint">${escapeHtml(paymentConfirmationText)}</span>` : ''}
           </div>
           <span class="closed-deal-price">${formatPrice(deal.price)}</span>
           <div class="closed-deal-actions">
             ${attachment ? `<button type="button" class="ghost" title="${escapeHtml(attachment.name)}" data-action="download-document" data-id="${escapeHtml(deal.id)}">Descargar documento</button>` : ''}
-            <button type="button" class="ghost closed-deal-open" data-action="open" data-id="${escapeHtml(deal.id)}">Abrir chat</button>
             <button type="button" class="danger" data-action="delete" data-id="${escapeHtml(deal.id)}">Eliminar</button>
           </div>
         </div>
@@ -439,7 +438,7 @@
     const [deals, messages, products] = await Promise.all([
       Store.getDeals(), Store.getDealMessages(dealId), Store.getProducts(),
     ]);
-    const deal = deals.find(item => item.id === dealId && item.status === 'closed' && dealRole(item));
+    const deal = deals.find(item => item.id === dealId && ['pending', 'accepted'].includes(item.status) && dealRole(item));
     if (!deal) {
       $('#chatModal').classList.add('hidden');
       openChatDealId = null;
@@ -525,13 +524,6 @@
       await renderDeals();
       return;
     }
-    if (action === 'open') {
-      openChatDealId = id;
-      markChatRead(id);
-      await renderChat(openChatDealId);
-      markChatRead(id);
-      await renderClosedDeals();
-    }
   });
 
   $('#chatContent').addEventListener('submit', async (event) => {
@@ -561,7 +553,7 @@
     if (event.target.id === 'chatModal') closeChat();
   });
 
-  function renderDealActions(deal, role) {
+  function renderDealActions(deal, role, unreadCount = 0) {
     let actions = '';
     if (role === 'received' && deal.status === 'pending') {
       actions = `
@@ -578,7 +570,10 @@
       ? ''
       : `<button data-act="delete" data-id="${escapeHtml(deal.id)}" class="danger">Eliminar</button>`;
     if (!actions && !deleteButton) return '';
-    return `<div class="deal-actions">${actions}${deleteButton}</div>`;
+    const chatButton = ['pending', 'accepted'].includes(deal.status)
+      ? `<button type="button" class="ghost" data-act="chat" data-id="${escapeHtml(deal.id)}">Chat${unreadCount ? ` · ${unreadCount} nuevo${unreadCount === 1 ? '' : 's'}` : ''}</button>`
+      : '';
+    return `<div class="deal-actions">${chatButton}${actions}${deleteButton}</div>`;
   }
 
   async function openBitcoinPaymentDialog(deal) {
@@ -825,8 +820,22 @@
   /* ---- Acciones de ofertas (delegación de eventos) ---- */
   $('#dealsList').addEventListener('click', async (e) => {
     const btn = e.target.closest('button');
-    if (!btn || !btn.dataset.act) return;
+    if (!btn) return;
     const id = btn.dataset.id;
+    if (btn.dataset.act === 'chat') {
+      const deal = (await Store.getDeals()).find(item =>
+        item.id === id && ['pending', 'accepted'].includes(item.status) && dealRole(item));
+      if (!deal) {
+        toast('Este chat ya no está disponible.', true);
+        await renderDeals();
+        return;
+      }
+      openChatDealId = id;
+      markChatRead(id);
+      await renderChat(openChatDealId);
+      await renderDeals();
+      return;
+    }
     const act = btn.dataset.act;
 
     if (act === 'delete') {
@@ -1304,7 +1313,7 @@
     }
     if (unreadChanged) {
       localStorage.setItem(UNREAD_CHAT_MESSAGES_KEY, JSON.stringify(unreadChatMessages));
-      updateClosedDealsBadge();
+      updateDealsUnreadBadge();
     }
 
     refreshCatalog();

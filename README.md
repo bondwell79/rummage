@@ -1,6 +1,6 @@
 # rummage
 
-**rummage** es un prototipo web de compraventa entre personas. Permite publicar y buscar anuncios, gestionar ofertas y compraventas, valorar a otros usuarios y conversar sobre una compraventa cerrada. Cada navegador conserva una copia local y replica datos con otros peers; el servidor relay retransmite y encola temporalmente los mensajes, pero no mantiene una base de datos permanente del catálogo. El proyecto **no está aprobado ni preparado para producción**.
+**rummage** es un prototipo web de compraventa entre personas. Permite publicar y buscar anuncios, gestionar ofertas y compraventas, negociar por chat mientras un trato está pendiente o aceptado y valorar a otros usuarios. Cada navegador conserva una copia local y replica datos con otros peers; el servidor relay retransmite y encola temporalmente los mensajes, pero no mantiene una base de datos permanente del catálogo. El proyecto **no está aprobado ni preparado para producción**.
 
 ## Funcionalidades
 
@@ -10,7 +10,7 @@
 - Documento PDF, ZIP, MD o TXT privado por anuncio; se entrega al comprador tras cerrar la venta.
 - Perfil local con nombre, ciudad y avatar.
 - Dirección de recepción Bitcoin para wallets externos, solicitudes de pago BIP21 y detección de pagos confirmados.
-- Ofertas, seguimiento de compraventas, confirmación automática del pago Bitcoin o manual del vendedor, valoraciones y chat asociado a una compraventa cerrada.
+- Ofertas, seguimiento de compraventas, confirmación automática del pago Bitcoin o manual del vendedor, valoraciones y chat para negociar tratos pendientes o aceptados.
 - Descubrimiento automático y retransmisión de mensajes mediante un servidor relay.
 - Sincronización de anuncios, ofertas, mensajes y valoraciones entre peers.
 - Instalación como aplicación web progresiva (PWA) en navegadores compatibles.

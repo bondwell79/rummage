@@ -7,7 +7,7 @@
   <title>rummage — Compraventa P2P</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=20261130-01" />
+  <link rel="stylesheet" href="styles.css?v=20261130-02" />
 </head>
 <body>
   <header class="topbar">
@@ -27,8 +27,8 @@
         <button class="tab active" data-tab="marketplace">🛍️ Catálogo</button>
         <button class="tab" data-tab="publish">➕ Publicar</button>
         <button class="tab" data-tab="my-products">Mis anuncios</button>
-        <button class="tab" data-tab="deals">🤝 Tratos <span id="dealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
-        <button class="tab" data-tab="closed-deals">Compraventas cerradas <span id="closedDealsBadge" class="offer-badge" aria-live="polite" hidden>0</span></button>
+        <button class="tab" data-tab="deals">🤝 Tratos <span id="dealsBadge" class="offer-badge" aria-live="polite" hidden>0</span><span id="dealsUnreadBadge" class="offer-badge unread-badge" aria-live="polite" aria-label="Mensajes nuevos" hidden>0</span></button>
+        <button class="tab" data-tab="closed-deals">Compraventas cerradas</button>
         <button class="tab" data-tab="profile">👤 Perfil</button>
       </nav>
 
@@ -118,7 +118,7 @@
     <!-- COMPRAVENTAS CERRADAS -->
     <section id="tab-closed-deals" class="panel">
       <h2>Compraventas cerradas</h2>
-          <p class="hint">Selecciona una compraventa para abrir el chat con la otra persona.</p>
+      <p class="hint">Aquí aparecen las compraventas cuyo pago ya se ha confirmado.</p>
       <div id="closedDealsList" class="list"></div>
     </section>
 
@@ -239,7 +239,7 @@
     </div>
   </div>
 
-  <!-- Chat de una compraventa cerrada -->
+  <!-- Chat de un trato activo -->
   <div id="chatModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="chatTitle">
     <div class="modal-card chat-card">
       <button class="close-btn" id="closeChatModal" aria-label="Cerrar chat">&times;</button>
@@ -252,9 +252,9 @@
 
   <script src="monedero.js?v=20261130-02"></script>
   <script src="relay.js?v=20261129-08"></script>
-  <script src="store.js?v=20261130-06"></script>
+  <script src="store.js?v=20261130-07"></script>
   <script src="replication.js?v=20261130-05"></script>
-  <script src="app.js?v=20261130-05"></script>
+  <script src="app.js?v=20261130-06"></script>
   <script src="pwa.js?v=20261129-01"></script>
 </body>
 </html>
