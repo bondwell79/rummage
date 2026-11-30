@@ -357,11 +357,15 @@
         rejected: '❌ Rechazada',
         closed: '🎪 Compra cerrada',
       }[d.status] || d.status;
+      const paymentConfirmationText = d.paymentConfirmationMethod === 'seller-manual'
+        ? 'Cobro confirmado manualmente por el vendedor (otro medio)'
+        : d.paymentTxid ? 'Pago Bitcoin confirmado en la cadena' : '';
       return `
         <div class="card">
           <strong>${escapeHtml(d.productTitle)}</strong> — ${formatPrice(d.price)}
           ${renderDealParticipant(participant.name, participant.avatar, participant.city)}
           <div class="meta">Oferta: <strong style="color:var(--accent)">${formatPrice(d.offerAmount)}</strong> · ${escapeHtml(statusText)}</div>
+          ${paymentConfirmationText ? `<p class="hint">${escapeHtml(paymentConfirmationText)}</p>` : ''}
           <p style="white-space:pre-wrap">${escapeHtml(d.message || '')}</p>
           ${renderDealActions(d, role)}
         </div>
@@ -407,12 +411,16 @@
           };
       const unreadCount = unreadCountForDeal(deal.id);
       const attachment = buyerDocuments.get(deal.id);
+      const paymentConfirmationText = deal.paymentConfirmationMethod === 'seller-manual'
+        ? 'Cobro confirmado manualmente por el vendedor (otro medio)'
+        : deal.paymentTxid ? 'Pago Bitcoin confirmado en la cadena' : '';
       return `
         <div class="card closed-deal">
           <img class="closed-deal-image" src="${escapeHtml(safeImageSrc(product?.image) || placeholderImg())}" alt="${escapeHtml(deal.productTitle || 'Producto')}" />
           <div class="closed-deal-info"><strong>${escapeHtml(deal.productTitle || 'Producto')}</strong>
             ${unreadCount ? `<span class="closed-deal-unread">${unreadCount} mensaje${unreadCount === 1 ? '' : 's'} nuevo${unreadCount === 1 ? '' : 's'}</span>` : ''}
             ${renderDealParticipant(participant.name, participant.avatar, participant.city)}
+            ${paymentConfirmationText ? `<span class="hint">${escapeHtml(paymentConfirmationText)}</span>` : ''}
           </div>
           <span class="closed-deal-price">${formatPrice(deal.price)}</span>
           <div class="closed-deal-actions">
@@ -562,9 +570,9 @@
     } else if (role === 'sent' && deal.status === 'pending') {
       actions = '<span class="hint">Esperando respuesta del vendedor...</span>';
     } else if (role === 'sent' && deal.status === 'accepted') {
-      actions = `<button data-act="buy" data-id="${escapeHtml(deal.id)}" class="primary">Confirmar compra</button>`;
+      actions = `<button data-act="buy" data-id="${escapeHtml(deal.id)}" class="primary">Realizar el pago</button>`;
     } else if (role === 'received' && deal.status === 'accepted') {
-      actions = '<span class="hint">Esperando confirmación del comprador...</span>';
+      actions = `<button data-act="confirm-receipt" data-id="${escapeHtml(deal.id)}" class="primary">Confirmar el cobro</button>`;
     }
     const deleteButton = deal.status === 'closed'
       ? ''
@@ -582,16 +590,54 @@
     const agreedEuros = Number(deal.offerAmount);
     let quote;
     try {
-      quote = await Monedero.quoteSatoshis(agreedEuros);
+      quote = Number.isSafeInteger(deal.paymentSatoshis) && deal.paymentSatoshis > 0
+        ? { satoshis: deal.paymentSatoshis, fetchedAt: deal.paymentQuoteFetchedAt || deal.timestamp }
+        : await Monedero.quoteSatoshis(agreedEuros);
     } catch (error) {
       toast(error.message || 'No se pudo preparar el pago Bitcoin.', true);
       return;
     }
 
-    const btcAmount = Monedero.formatBtc(quote.satoshis);
+    let paymentDeal = (await Store.getDeals()).find(item => item.id === deal.id);
+    if (!paymentDeal || !isCurrentBuyer(paymentDeal) || paymentDeal.status !== 'accepted') {
+      toast('El trato ya no está disponible para pagar.', true);
+      await renderDeals();
+      return;
+    }
+
+    if (!Array.isArray(paymentDeal.paymentBaselineTxids)) {
+      try {
+        const baselineTransactions = await Monedero.getAddressTransactions(sellerAddress);
+        const paymentBaselineTxids = baselineTransactions.map(transaction => transaction.txid).slice(-100);
+        const saved = await Store.updateDeal(deal.id, {
+          paymentAddress: sellerAddress,
+          paymentSatoshis: quote.satoshis,
+          paymentQuoteFetchedAt: quote.fetchedAt,
+          paymentBaselineTxids,
+          paymentBaselineCapturedAt: Date.now(),
+          paymentCandidateTxids: [],
+        });
+        if (!saved) throw new Error('No se pudo guardar el seguimiento del pago.');
+        paymentDeal = (await Store.getDeals()).find(item => item.id === deal.id);
+      } catch (error) {
+        toast(error.message || 'No se pudo preparar la verificación del pago.', true);
+        return;
+      }
+    }
+
+    if (!paymentDeal) {
+      toast('No se pudo recuperar el seguimiento de este pago.', true);
+      return;
+    }
+    const paymentSatoshis = paymentDeal.paymentSatoshis;
+    if (!Number.isSafeInteger(paymentSatoshis) || paymentSatoshis <= 0 || paymentDeal.paymentAddress !== sellerAddress) {
+      toast('Los datos guardados para verificar este pago no son válidos.', true);
+      return;
+    }
+    const btcAmount = Monedero.formatBtc(paymentSatoshis);
     const paymentUri = Monedero.createPaymentUri({
       address: sellerAddress,
-      satoshis: quote.satoshis,
+      satoshis: paymentSatoshis,
       label: deal.sellerName || 'Vendedor rummage',
       message: deal.productTitle || 'Compra en rummage',
     });
@@ -604,7 +650,7 @@
         <button type="button" class="close-btn" aria-label="Cerrar">&times;</button>
         <h3>Pago con Bitcoin</h3>
         <p>Importe acordado: <strong>${formatPrice(agreedEuros)}</strong></p>
-        <p>Solicitud externa: <strong>${btcAmount} BTC (${quote.satoshis.toLocaleString('es-ES')} sats)</strong></p>
+        <p>Solicitud externa: <strong>${btcAmount} BTC (${paymentSatoshis.toLocaleString('es-ES')} sats)</strong></p>
         <p class="wallet-note">Cotización orientativa EUR/BTC de CoinGecko, consultada ${new Date(quote.fetchedAt).toLocaleString('es-ES')}. La comisión de red del wallet externo puede ser adicional.</p>
         <p class="wallet-address"><strong>Destino:</strong> ${escapeHtml(sellerAddress)}</p>
         <a class="primary bitcoin-pay-link" href="${escapeHtml(paymentUri)}">Abrir wallet externo y pagar</a>
@@ -614,19 +660,26 @@
           <button type="button" class="ghost" id="copyPaymentAmount">Copiar importe BTC</button>
         </div>
         <p class="wallet-launch-status" id="walletLaunchStatus" role="status" aria-live="polite"></p>
-        <p class="wallet-note">rummage no puede verificar la transacción. Revisa la dirección y el importe en tu wallet antes de firmar.</p>
-        <button type="button" class="ghost" id="confirmBitcoinPayment" disabled>He enviado el pago, cerrar compraventa</button>
+        <p class="wallet-note">Mantén esta ventana abierta. La aplicación comprobará que una transacción nueva envíe al menos el importe acordado a esta dirección y esperará una confirmación en la cadena.</p>
+        <p class="wallet-note">La consulta se hace al explorador público mempool.space. El explorador puede ver la dirección consultada y la IP del dispositivo.</p>
+        <p class="wallet-launch-status" id="paymentVerificationStatus" role="status" aria-live="polite">Conectando con el explorador Bitcoin…</p>
       </div>`;
     document.body.appendChild(dialog);
 
     let launchTimer = null;
+    let paymentMonitorTimer = null;
+    let checkingPayment = false;
+    let closingDeal = false;
+    let handlePaymentVisibility = null;
     let launchAttempted = false;
     let walletHandoffObserved = false;
     const launchStatus = dialog.querySelector('#walletLaunchStatus');
-    const confirmButton = dialog.querySelector('#confirmBitcoinPayment');
+    const paymentStatus = dialog.querySelector('#paymentVerificationStatus');
     const close = () => {
       clearTimeout(launchTimer);
+      clearTimeout(paymentMonitorTimer);
       document.removeEventListener('visibilitychange', handleWalletVisibility);
+      if (handlePaymentVisibility) document.removeEventListener('visibilitychange', handlePaymentVisibility);
       dialog.remove();
     };
     dialog.querySelector('.close-btn').addEventListener('click', close);
@@ -636,9 +689,9 @@
       if (document.hidden) {
         walletHandoffObserved = true;
         clearTimeout(launchTimer);
-        launchStatus.textContent = 'El navegador pasó a segundo plano. Comprueba que tu wallet se haya abierto; esto no confirma el pago.';
+        launchStatus.textContent = 'El navegador pasó a segundo plano. Comprueba que tu wallet se haya abierto; la aplicación seguirá verificando cuando vuelva a estar activa.';
       } else if (walletHandoffObserved) {
-        launchStatus.textContent = 'Has vuelto al navegador. Verifica en tu wallet si el pago se envió antes de cerrar el trato.';
+        launchStatus.textContent = 'Has vuelto al navegador. La aplicación comprobará automáticamente si el pago llegó.';
       }
     };
     document.addEventListener('visibilitychange', handleWalletVisibility);
@@ -646,7 +699,6 @@
     const paymentLink = dialog.querySelector('.bitcoin-pay-link');
     paymentLink.addEventListener('click', () => {
       launchAttempted = true;
-      confirmButton.disabled = false;
       launchStatus.textContent = 'Intentando abrir el wallet externo…';
       clearTimeout(launchTimer);
       launchTimer = setTimeout(() => {
@@ -656,7 +708,6 @@
       }, 1800);
     });
     const copyPaymentValue = async (value, label) => {
-      confirmButton.disabled = false;
       try {
         await navigator.clipboard.writeText(value);
         launchStatus.textContent = `${label} copiado. Abre tu wallet manualmente y verifica los datos antes de pagar.`;
@@ -668,35 +719,107 @@
       copyPaymentValue(sellerAddress, 'Dirección Bitcoin'));
     dialog.querySelector('#copyPaymentAmount').addEventListener('click', () =>
       copyPaymentValue(btcAmount, 'Importe BTC'));
-    confirmButton.addEventListener('click', async () => {
-      confirmButton.disabled = true;
-      const latestDeal = (await Store.getDeals()).find(item => item.id === deal.id);
-      if (!latestDeal || !isCurrentBuyer(latestDeal) || latestDeal.status !== 'accepted') {
-        close();
-        toast('El trato ya no está disponible para confirmar.', true);
-        await renderDeals();
-        return;
+
+    const checkPayment = async () => {
+      if (!dialog.isConnected || checkingPayment || closingDeal) return;
+      checkingPayment = true;
+      try {
+        const currentDeal = (await Store.getDeals()).find(item => item.id === deal.id);
+        if (!currentDeal || !isCurrentBuyer(currentDeal) || currentDeal.status !== 'accepted') {
+          close();
+          await renderDeals();
+          await renderClosedDeals();
+          return;
+        }
+        const transactions = await Monedero.getAddressTransactions(sellerAddress);
+        if (!dialog.isConnected) return;
+        const baseline = new Set(paymentDeal.paymentBaselineTxids
+          .slice(-100)
+          .filter(txid => typeof txid === 'string' && /^[a-f0-9]{64}$/i.test(txid))
+          .map(txid => txid.toLowerCase()));
+        const previousCandidates = Array.isArray(paymentDeal.paymentCandidateTxids)
+          ? paymentDeal.paymentCandidateTxids
+            .slice(-10)
+            .filter(txid => typeof txid === 'string' && /^[a-f0-9]{64}$/i.test(txid))
+          : [];
+        const candidates = new Set(previousCandidates);
+        for (const transaction of transactions) {
+          if (!baseline.has(transaction.txid) &&
+              Monedero.receivedSatoshis(transaction, sellerAddress) >= paymentSatoshis) {
+            candidates.add(transaction.txid);
+          }
+        }
+
+        const candidateTxids = [...candidates].slice(-10);
+        if (candidateTxids.length !== previousCandidates.length ||
+            candidateTxids.some((txid, index) => txid !== previousCandidates[index])) {
+          const saved = await Store.updateDeal(deal.id, { paymentCandidateTxids: candidateTxids });
+          if (!saved) throw new Error('No se pudo guardar el seguimiento del pago.');
+          paymentDeal = { ...paymentDeal, paymentCandidateTxids: candidateTxids };
+        }
+
+        for (const txid of candidateTxids.slice().reverse()) {
+          let status;
+          try {
+            status = await Monedero.getTransactionStatus(txid);
+          } catch {
+            continue;
+          }
+          if (!dialog.isConnected) return;
+          if (!status.confirmed) continue;
+
+          const latestDeal = (await Store.getDeals()).find(item => item.id === deal.id);
+          if (!latestDeal || !isCurrentBuyer(latestDeal) || latestDeal.status !== 'accepted') {
+            close();
+            await renderDeals();
+            return;
+          }
+          closingDeal = true;
+          const buyerProfile = Store.loadProfile();
+          const closed = await Store.updateDeal(deal.id, {
+            status: 'closed',
+            closedAt: Date.now(),
+            paymentConfirmedAt: Date.now(),
+            paymentTxid: txid,
+            paymentSatoshis,
+            paymentConfirmations: 1,
+            buyerName: buyerProfile.name || latestDeal.buyerName,
+            buyerAvatar: buyerProfile.avatar || latestDeal.buyerAvatar || '',
+          });
+          if (!closed) {
+            closingDeal = false;
+            paymentStatus.textContent = 'Pago confirmado en Bitcoin, pero no se pudo cerrar el trato. Se volverá a intentar.';
+            return;
+          }
+          if (latestDeal.productId) await Store.deleteProduct(latestDeal.productId);
+          close();
+          toast('Transacción Bitcoin confirmada. Compraventa cerrada automáticamente.');
+          await renderDeals();
+          await renderClosedDeals();
+          return;
+        }
+
+        paymentStatus.textContent = candidateTxids.length
+          ? 'Pago detectado. Esperando una confirmación en un bloque de Bitcoin…'
+          : 'Esperando una transacción nueva por el importe acordado en la dirección del vendedor…';
+      } catch (error) {
+        closingDeal = false;
+        paymentStatus.textContent = `${error.message || 'No se pudo consultar Bitcoin.'} Reintentando automáticamente…`;
+      } finally {
+        checkingPayment = false;
+        if (dialog.isConnected && !closingDeal) {
+          paymentMonitorTimer = setTimeout(checkPayment, document.hidden ? 60_000 : 20_000);
+        }
       }
-      const buyerProfile = Store.loadProfile();
-      const closed = await Store.updateDeal(deal.id, {
-        status: 'closed',
-        closedAt: Date.now(),
-        paymentConfirmedAt: Date.now(),
-        paymentSatoshis: quote.satoshis,
-        buyerName: buyerProfile.name || latestDeal.buyerName,
-        buyerAvatar: buyerProfile.avatar || latestDeal.buyerAvatar || '',
-      });
-      if (!closed) {
-        confirmButton.disabled = false;
-        toast('No se pudo cerrar la compraventa.', true);
-        return;
+    };
+    handlePaymentVisibility = () => {
+      if (!document.hidden && dialog.isConnected) {
+        clearTimeout(paymentMonitorTimer);
+        paymentMonitorTimer = setTimeout(checkPayment, 0);
       }
-      if (latestDeal.productId) await Store.deleteProduct(latestDeal.productId);
-      close();
-      toast('Compraventa cerrada. El pago fue confirmado por ti, no verificado por la app.');
-      await renderDeals();
-      await renderClosedDeals();
-    });
+    };
+    document.addEventListener('visibilitychange', handlePaymentVisibility);
+    checkPayment();
   }
 
   /* ---- Acciones de ofertas (delegación de eventos) ---- */
@@ -718,11 +841,33 @@
       toast(cancelled ? 'Trato eliminado.' : 'No se pudo eliminar el trato.', !cancelled);
     } else if (act === 'accept') await Store.updateDeal(id, { status: 'accepted' });
     else if (act === 'reject') await Store.updateDeal(id, { status: 'rejected' });
-    else if (act === 'buy') {
+    else if (act === 'confirm-receipt') {
+      const deal = (await Store.getDeals()).find(item =>
+        item.id === id && item.sellerId === P2P.localId && item.status === 'accepted');
+      if (!deal) {
+        toast('El trato ya no está disponible para confirmar el cobro.', true);
+        await renderDeals();
+        return;
+      }
+      if (!window.confirm('¿Confirmas que has recibido el pago por otro medio? El trato se cerrará y el anuncio se retirará.')) return;
+      const closed = await Store.updateDeal(id, {
+        status: 'closed',
+        closedAt: Date.now(),
+        paymentConfirmedAt: Date.now(),
+        paymentConfirmationMethod: 'seller-manual',
+        paymentConfirmedBy: P2P.localId,
+      });
+      if (!closed) {
+        toast('No se pudo cerrar la compraventa.', true);
+        return;
+      }
+      if (deal.productId) await Store.deleteProduct(deal.productId);
+      toast('Cobro confirmado. Compraventa cerrada.');
+    } else if (act === 'buy') {
       const deals = await Store.getDeals();
       const deal = deals.find(d => d.id === id);
       if (!deal || !isCurrentBuyer(deal) || deal.status !== 'accepted') {
-        toast('La oferta ya no está disponible para confirmar.', true);
+        toast('La oferta ya no está disponible para realizar el pago.', true);
         await renderDeals();
         return;
       }

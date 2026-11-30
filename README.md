@@ -9,8 +9,8 @@
 - Los anuncios caducan automáticamente a los 7 días en cada cliente y el borrado se replica entre peers.
 - Documento PDF, ZIP, MD o TXT privado por anuncio; se entrega al comprador tras cerrar la venta.
 - Perfil local con nombre, ciudad y avatar.
-- Dirección de recepción Bitcoin para wallets externos y solicitudes de pago BIP21 con cotización orientativa EUR/BTC.
-- Ofertas, seguimiento de compraventas, valoraciones y chat asociado a una compraventa cerrada.
+- Dirección de recepción Bitcoin para wallets externos, solicitudes de pago BIP21 y detección de pagos confirmados.
+- Ofertas, seguimiento de compraventas, confirmación automática del pago Bitcoin o manual del vendedor, valoraciones y chat asociado a una compraventa cerrada.
 - Descubrimiento automático y retransmisión de mensajes mediante un servidor relay.
 - Sincronización de anuncios, ofertas, mensajes y valoraciones entre peers.
 - Instalación como aplicación web progresiva (PWA) en navegadores compatibles.
@@ -20,7 +20,7 @@
 La aplicación es HTML, CSS y JavaScript sin framework ni paso de compilación. `index.html` carga la interfaz y los módulos `relay.js`, `store.js`, `replication.js` y `app.js`.
 
 - `app.js` implementa la interfaz y las acciones de compraventa.
-- `monedero.js` prepara solicitudes Bitcoin para un wallet externo; no genera, guarda ni exporta claves privadas y no verifica transacciones ni saldos.
+- `monedero.js` prepara solicitudes Bitcoin para un wallet externo y consulta mempool.space para verificar pagos; no genera, guarda ni exporta claves privadas.
 - `store.js` persiste anuncios, valoraciones, ofertas y mensajes en **IndexedDB**. El perfil, el identificador local del peer y la configuración del servidor se guardan en **localStorage**.
 - `store.js` conserva los adjuntos del vendedor y los documentos recibidos por separado de los anuncios públicos.
 - `relay.js` implementa el transporte HTTP por relay; `replication.js` calcula versiones de snapshots, los vuelve a publicar cada 10 minutos y usa la fusión por ID/revisión de `store.js` para deduplicar el catálogo.
@@ -67,7 +67,7 @@ El servidor escucha en `0.0.0.0:8787` por defecto y no crea archivos de datos. E
 - El relay recibe el contenido en texto claro después de terminar TLS y lo mantiene temporalmente en RAM hasta su confirmación o caducidad; puede inspeccionarlo o alterarlo. No guarda copias en disco ni ofrece cifrado de extremo a extremo.
 - El servidor no implementa autenticación de cuentas, autorización de contenido ni límites de frecuencia. El secreto local protege las rutas de un peer, pero no verifica una identidad humana. `Access-Control-Allow-Origin: *` permite llamadas desde cualquier origen y **CORS no es un control de acceso**.
 - Un cliente puede enviar datos falsos o provocar consumo de memoria, ancho de banda, CPU y almacenamiento local. Los límites actuales por cola/globales no sustituyen cuotas ni rate limiting por IP o usuario. El descubrimiento y la difusión por polling producen tráfico creciente con el número de peers.
-- Alias, fotos, anuncios, ofertas, direcciones Bitcoin y confirmaciones de pago no son verificados. El comprador debe revisar la dirección y el importe en su wallet; el cierre del trato registra una confirmación manual y no demuestra que la transacción se haya confirmado en la cadena. No uses el sistema como si ofreciera protección de una plataforma de confianza.
+- El comprador puede cerrar el trato tras detectar una transacción nueva por al menos el importe acordado y una confirmación en un bloque; el vendedor también puede confirmarlo manualmente si recibió el pago por otro medio. La comprobación automática se ejecuta en el navegador y consulta mempool.space, que puede ver la dirección consultada y la IP del dispositivo. El seguimiento se pausa si se cierra el diálogo y se reanuda al volver a abrirlo; depende de la disponibilidad del explorador. La confirmación manual es una declaración del vendedor, no una prueba de pago. El relay no valida ninguna de las dos vías y los peers pueden alterar o falsificar el estado sincronizado del trato. No uses el sistema como si ofreciera protección de una plataforma de confianza.
 - La aplicación guarda datos en el navegador y no ofrece recuperación, borrado remoto ni controles de acceso por cuenta. Los datos compartidos pueden permanecer en otros navegadores incluso después de borrarlos localmente.
 
 Antes de una salida real, como mínimo:
